@@ -210,4 +210,40 @@ public class HeadingProcessorTest {
 
         assertThat(HeadingProcessor.isDisplaySize(textNodeOfSize("Big words", 33.0), statistics)).isFalse();
     }
+
+    /** A figure set a little larger on a data page is not a heading; a chapter number set large is. */
+    @Test
+    public void bareNumbersNeedDisplaySize() {
+        TextNodeStatistics statistics = bodyOfSize(5.0);
+
+        assertThat(HeadingProcessor.hasLetters(textNodeOfSize("95.5", 6.0))).isFalse();
+        assertThat(HeadingProcessor.isDisplayNumber(textNodeOfSize("95.5", 6.0), statistics)).isFalse();
+        assertThat(HeadingProcessor.isDisplayNumber(textNodeOfSize("2", 30.0), statistics)).isTrue();
+        assertThat(HeadingProcessor.hasLetters(textNodeOfSize("Chapter 2", 6.0))).isTrue();
+    }
+
+    @Test
+    public void contentsTitleIsRecognisedByItsWording() {
+        assertThat(HeadingProcessor.isContentsTitle(textNodeOfSize("Table of Contents", 12.0))).isTrue();
+        assertThat(HeadingProcessor.isContentsTitle(textNodeOfSize("CONTENTS", 12.0))).isTrue();
+        assertThat(HeadingProcessor.isContentsTitle(textNodeOfSize("Mục lục", 12.0))).isTrue();
+        assertThat(HeadingProcessor.isContentsTitle(textNodeOfSize("The contents of the box", 12.0))).isFalse();
+    }
+
+    /** A borderless table row merged into one line has gaps of several font sizes. */
+    @Test
+    public void tableRowIsNotAHeading() {
+        SemanticParagraph row = new SemanticParagraph();
+        TextLine line = new TextLine();
+        line.add(new TextChunk(new BoundingBox(0, 10.0, 30.0, 60.0, 37.0), "Service Stage", 7, 30.0));
+        TextChunk gap = new TextChunk(new BoundingBox(0, 60.0, 30.0, 120.0, 37.0), " ", 7, 30.0);
+        gap.setTextStart(60.0);
+        gap.setTextEnd(120.0);
+        line.add(gap);
+        line.add(new TextChunk(new BoundingBox(0, 120.0, 30.0, 170.0, 37.0), "Function Name", 7, 30.0));
+        row.add(line);
+
+        assertThat(HeadingProcessor.isTableRow(row)).isTrue();
+        assertThat(HeadingProcessor.isTableRow(textNodeOfSize("Key Functions by Main Service Flow", 17.0))).isFalse();
+    }
 }

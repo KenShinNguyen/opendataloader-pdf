@@ -66,6 +66,9 @@ public class HeadingProcessor {
     private static final double DISPLAY_FONT_SIZE_RATIO = 1.5;
     private static final long MIN_DISPLAY_LETTERS = 2;
 
+    /** A gap between words wider than this many font sizes separates table cells. */
+    private static final double TABLE_CELL_GAP_RATIO = 3.0;
+
     /**
      * Processes content to identify and mark headings.
      *
@@ -99,9 +102,12 @@ public class HeadingProcessor {
             if (BulletedParagraphUtils.isBulletedParagraph(textNode)) {
                 probability += BULLETED_HEADING_PROBABILITY;
             }
-            if ((probability > HEADING_PROBABILITY || isDisplaySize(textNode, textNodeStatistics))
+            if ((probability > HEADING_PROBABILITY || isDisplaySize(textNode, textNodeStatistics)
+                    || isContentsTitle(textNode))
                 && textNode.getSemanticType() != SemanticType.LIST
-                && !isBodyText(textNode, textNodeStatistics) && !isDropCap(textNode, nextNode)) {
+                && !isBodyText(textNode, textNodeStatistics) && !isDropCap(textNode, nextNode)
+                && (hasLetters(textNode) || isDisplayNumber(textNode, textNodeStatistics))
+                && !isTableRow(textNode)) {
                 textNode.setSemanticType(SemanticType.HEADING);
             }
             if (textNode.getSemanticType() == SemanticType.HEADING && textNode.getInitialSemanticType() == SemanticType.LIST) {
@@ -133,6 +139,59 @@ public class HeadingProcessor {
         }
         String value = textNode.getValue();
         return value != null && value.codePoints().filter(Character::isLetter).count() >= MIN_DISPLAY_LETTERS;
+    }
+
+    private static final java.util.regex.Pattern CONTENTS_TITLE = java.util.regex.Pattern.compile(
+        "(?iu)\\s*(table\\s+of\\s+contents|contents|m\u1ee5c\\s+l\u1ee5c)\\s*:?\\s*");
+
+    /**
+     * Whether the node is the title of a table of contents. On a contents page the title
+     * is often set in the same style as the entries below it, so style alone does not
+     * set it apart; its wording does.
+     */
+    static boolean isContentsTitle(SemanticTextNode textNode) {
+        String value = textNode.getValue();
+        return value != null && CONTENTS_TITLE.matcher(value).matches();
+    }
+
+    /**
+     * Whether the node has any letter. A heading names something; a bare figure
+     * ("95.5", "11") set a little larger on a data page is a value, not a heading.
+     */
+    static boolean hasLetters(SemanticTextNode textNode) {
+        String value = textNode.getValue();
+        return value != null && value.codePoints().anyMatch(Character::isLetter);
+    }
+
+    /**
+     * Whether a node without letters is a chapter number ("2") set as display type,
+     * far larger than the body, rather than a figure in a chart or table.
+     */
+    static boolean isDisplayNumber(SemanticTextNode textNode, TextNodeStatistics statistics) {
+        if (statistics.getFontSizeSampleCount() < MIN_RELIABLE_FONT_SIZE_SAMPLES) {
+            return false;
+        }
+        double dominantFontSize = statistics.getDominantFontSize();
+        return dominantFontSize > 0.0 && textNode.getFontSize() >= DISPLAY_FONT_SIZE_RATIO * dominantFontSize;
+    }
+
+    /**
+     * Whether a line of the node has a gap of several font sizes between two words:
+     * the cells of a borderless table row ("Service Stage    Function Name    Benefit"),
+     * which the layout merged into one line. A heading is a run of words.
+     */
+    static boolean isTableRow(SemanticTextNode textNode) {
+        for (org.verapdf.wcag.algorithms.entities.content.TextColumn column : textNode.getColumns()) {
+            for (TextLine line : column.getLines()) {
+                for (org.verapdf.wcag.algorithms.entities.content.TextChunk chunk : line.getTextChunks()) {
+                    if (" ".equals(chunk.getValue())
+                        && chunk.getTextEnd() - chunk.getTextStart() > TABLE_CELL_GAP_RATIO * line.getFontSize()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /**
