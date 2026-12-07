@@ -94,6 +94,9 @@ public class TriageProcessor {
     /** Minimum image area ratio to trigger BACKEND (11% of page). */
     private static final double MIN_LARGE_IMAGE_RATIO = 0.11;
 
+    /** Minimum image area ratio for a text-less page to count as a scan (50% of page). */
+    static final double MIN_SCANNED_PAGE_IMAGE_RATIO = 0.5;
+
     /** Minimum image aspect ratio (width/height) for table/chart detection. */
     private static final double MIN_IMAGE_ASPECT_RATIO = 1.75;
 
@@ -619,6 +622,7 @@ public class TriageProcessor {
      * Signals are evaluated in priority order:
      * <ol>
      *   <li>CID font extraction failure (replacement char ratio >= 30%)</li>
+     *   <li>Scanned / image-only page (needs OCR)</li>
      *   <li>TableBorder presence (most reliable)</li>
      *   <li>Suspicious text patterns</li>
      *   <li>High LineChunk ratio</li>
@@ -657,6 +661,14 @@ public class TriageProcessor {
         // Only fires in hybrid mode (classifyPage is only called from HybridDocumentProcessor)
         double replacementRatio = StaticLayoutContainers.getReplacementCharRatio(pageNumber);
         if (replacementRatio >= 0.3) {
+            return TriageResult.backend(pageNumber, 1.0, signals);
+        }
+
+        // Signal 0.5: Scanned / image-only page. Its text exists only as
+        // pixels, so the Java path can extract nothing and only the backend
+        // can OCR it. Independent of aspect ratio: a portrait full-page scan
+        // (A4 ≈ 0.71) never meets the landscape test of Signal 3.5.
+        if (isImageOnlyPage(filteredContents, signals)) {
             return TriageResult.backend(pageNumber, 1.0, signals);
         }
 
@@ -704,6 +716,29 @@ public class TriageProcessor {
 
         // Default: Route to JAVA for simple text-only content
         return TriageResult.java(pageNumber, 0.9, signals);
+    }
+
+    /**
+     * Whether a page is a scan: one image covers most of it and there is no
+     * extractable text at all.
+     *
+     * @param filteredContents the filtered page contents
+     * @param signals          the signals already extracted for the page
+     * @return true if the page needs OCR to yield any text
+     */
+    static boolean isImageOnlyPage(List<IObject> filteredContents, TriageSignals signals) {
+        if (filteredContents == null || signals.getLargeImageRatio() < MIN_SCANNED_PAGE_IMAGE_RATIO) {
+            return false;
+        }
+        for (IObject content : filteredContents) {
+            if (content instanceof TextChunk) {
+                TextChunk textChunk = (TextChunk) content;
+                if (!textChunk.isEmpty() && !textChunk.isWhiteSpaceChunk()) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**

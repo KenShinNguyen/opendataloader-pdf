@@ -131,6 +131,7 @@ opendataloader_pdf.convert(
 | Complex or nested tables | **Hybrid** | `pip install "opendataloader-pdf[hybrid]"` | `opendataloader-pdf-hybrid --port 5002` | `opendataloader-pdf --hybrid docling-fast file1.pdf file2.pdf folder/` |
 | Scanned / image-based PDF | Hybrid + OCR | `pip install "opendataloader-pdf[hybrid]"` | `opendataloader-pdf-hybrid --port 5002 --force-ocr` | `opendataloader-pdf --hybrid docling-fast file1.pdf file2.pdf folder/` |
 | Non-English scanned PDF | Hybrid + OCR | `pip install "opendataloader-pdf[hybrid]"` | `opendataloader-pdf-hybrid --port 5002 --force-ocr --ocr-lang "ko,en"` | `opendataloader-pdf --hybrid docling-fast file1.pdf file2.pdf folder/` |
+| Vietnamese scanned PDF | Hybrid + Tesseract OCR | `pip install "opendataloader-pdf[hybrid]"` + `apt install tesseract-ocr tesseract-ocr-vie` | `opendataloader-pdf-hybrid --port 5002 --ocr-engine tesseract --ocr-lang "vie,eng"` | `opendataloader-pdf --hybrid docling-fast file1.pdf file2.pdf folder/` |
 | Mathematical formulas | Hybrid + formula | `pip install "opendataloader-pdf[hybrid]"` | `opendataloader-pdf-hybrid --enrich-formula` | `opendataloader-pdf --hybrid docling-fast --hybrid-mode full file1.pdf file2.pdf folder/` |
 | Charts needing description | Hybrid + picture | `pip install "opendataloader-pdf[hybrid]"` | `opendataloader-pdf-hybrid --enrich-picture-description` | `opendataloader-pdf --hybrid docling-fast --hybrid-mode full file1.pdf file2.pdf folder/` |
 | Untagged PDFs needing accessibility | Auto-tagging → Tagged PDF | `pip install opendataloader-pdf` | None needed | `opendataloader-pdf --format tagged-pdf file1.pdf file2.pdf folder/` |
@@ -229,6 +230,26 @@ opendataloader-pdf-hybrid --port 5002 --force-ocr --ocr-lang "ko,en"
 ```
 
 Supported languages: `en`, `ko`, `ja`, `ch_sim`, `ch_tra`, `de`, `fr`, `ar`, and more.
+
+#### Vietnamese
+
+Use Tesseract with its Vietnamese language data. EasyOCR (the default engine) loses many Vietnamese diacritics.
+
+```bash
+apt install tesseract-ocr tesseract-ocr-vie      # macOS: brew install tesseract tesseract-lang
+opendataloader-pdf-hybrid --port 5002 --ocr-engine tesseract --ocr-lang "vie,eng"
+opendataloader-pdf --hybrid docling-fast scans/
+```
+
+Measured on a one-page Vietnamese administrative document (character error rate, lower is better):
+
+| Engine / languages | 300 dpi clean scan | 200 dpi noisy scan |
+|---|---|---|
+| EasyOCR, default languages | 82% | 79% |
+| EasyOCR, `--ocr-lang "vi,en"` | 13% | 14% |
+| Tesseract, `--ocr-lang "vie,eng"` | 0.2% | 4% |
+
+Tesseract uses three-letter codes (`vie,eng`), not EasyOCR's two-letter codes (`vi,en`). The server checks the codes and the installed language data at startup, and tells you what to change.
 
 ### Formula Extraction (LaTeX)
 
