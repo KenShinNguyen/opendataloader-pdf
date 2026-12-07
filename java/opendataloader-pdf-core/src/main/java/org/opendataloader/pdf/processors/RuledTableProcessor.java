@@ -44,6 +44,10 @@ import java.util.List;
  * {@link TableBorderProcessor} pass then moves the text into the cells, as it
  * does for bordered tables. A table that overlaps one veraPDF already found is
  * left to veraPDF.
+ *
+ * <p>Zebra-striped tables, which have shaded rows instead of rules, are found
+ * the same way: the top and bottom edges of shading bands of one width,
+ * stacked with at most a plain row between them, stand in for the rules.
  */
 public class RuledTableProcessor extends AbstractTableProcessor {
 
@@ -66,6 +70,10 @@ public class RuledTableProcessor extends AbstractTableProcessor {
     private static final double MIN_PROSE_WIDTH_RATIO = 0.7;
     private static final double GRID_STEP = 0.5;
     private static final int CELL_CUT_COST = 1000;
+    /** Thicker horizontal fills are panels or bars, not row shading. */
+    private static final double MAX_BAND_THICKNESS = 40.0;
+    /** Zebra bands are at most this many band heights apart (one plain row between). */
+    private static final double MAX_BAND_GAP_RATIO = 1.5;
 
     @Override
     protected List<List<TableBorder>> getTables(List<List<IObject>> contents, List<Integer> pageNumbers) {
@@ -83,7 +91,8 @@ public class RuledTableProcessor extends AbstractTableProcessor {
      * @return the detected tables, with empty cells
      */
     static List<TableBorder> detectTables(List<IObject> contents) {
-        List<Rule> rules = collectRules(contents);
+        List<double[]> bands = zebraBands(contents);
+        List<Rule> rules = collectRules(contents, bands);
         List<TableBorder> result = new ArrayList<>();
         boolean[] used = new boolean[rules.size()];
         // rules are sorted top to bottom (descending y)
@@ -123,7 +132,7 @@ public class RuledTableProcessor extends AbstractTableProcessor {
                 continue;
             }
             Rule bottom = frame.get(frame.size() - 1);
-            TableBorder table = buildTable(contents, top, bottom);
+            TableBorder table = buildTable(contents, top, bottom, bands);
             if (table != null) {
                 used[start] = true;
                 result.add(table);
@@ -132,7 +141,7 @@ public class RuledTableProcessor extends AbstractTableProcessor {
         return result;
     }
 
-    private static List<Rule> collectRules(List<IObject> contents) {
+    private static List<Rule> collectRules(List<IObject> contents, List<double[]> bands) {
         List<Rule> pieces = new ArrayList<>();
         for (IObject content : contents) {
             if (content instanceof LineChunk) {
@@ -144,6 +153,14 @@ public class RuledTableProcessor extends AbstractTableProcessor {
                 }
             }
         }
+        Integer pageNumber = null;
+        for (IObject content : contents) {
+            if (content instanceof LineChunk) {
+                pageNumber = content.getPageNumber();
+                break;
+            }
+        }
+        pieces.addAll(bandEdges(bands, pageNumber));
         pieces.sort(Comparator.comparingDouble((Rule r) -> -r.y).thenComparingDouble(r -> r.left));
         List<Rule> rules = new ArrayList<>();
         for (Rule piece : pieces) {
@@ -157,6 +174,87 @@ public class RuledTableProcessor extends AbstractTableProcessor {
         }
         rules.removeIf(rule -> rule.right - rule.left < MIN_RULE_LENGTH);
         return rules;
+    }
+
+    /**
+     * Row edges of a zebra-striped table, which has no rules: shading bands of one
+     * width, stacked with at most a plain row between them. The top and bottom edge of
+     * each band act as rules, so the frame search above treats the stripes like a
+     * ruled table. A lone band (a title bar) or bands of different widths (a bar
+     * chart) give nothing.
+     */
+    static List<double[]> zebraBands(List<IObject> contents) {
+        List<double[]> pieces = new ArrayList<>();
+        for (IObject content : contents) {
+            if (content instanceof LineChunk) {
+                LineChunk line = (LineChunk) content;
+                if (line.isHorizontalLine() && line.getWidth() > MAX_RULE_THICKNESS
+                    && line.getWidth() <= MAX_BAND_THICKNESS) {
+                    // left, right, top, bottom
+                    pieces.add(new double[]{content.getLeftX(), content.getRightX(),
+                        content.getTopY(), content.getBottomY()});
+                }
+            }
+        }
+        List<double[]> striped = new ArrayList<>();
+        if (pieces.size() < 2) {
+            return striped;
+        }
+        // Widest first, so a cell's inset fill joins the band it sits in.
+        pieces.sort(Comparator.comparingDouble((double[] b) -> -(b[2] - b[3])).thenComparingDouble(b -> -b[2]));
+        List<double[]> bands = new ArrayList<>();
+        for (double[] piece : pieces) {
+            double[] joined = null;
+            for (double[] band : bands) {
+                double overlap = Math.min(band[2], piece[2]) - Math.max(band[3], piece[3]);
+                if (overlap >= 0.8 * Math.min(band[2] - band[3], piece[2] - piece[3])
+                    && piece[0] - band[1] <= RULE_JOIN_GAP && band[0] - piece[1] <= RULE_JOIN_GAP) {
+                    joined = band;
+                    break;
+                }
+            }
+            if (joined != null) {
+                joined[0] = Math.min(joined[0], piece[0]);
+                joined[1] = Math.max(joined[1], piece[1]);
+            } else {
+                bands.add(piece.clone());
+            }
+        }
+        bands.removeIf(band -> band[1] - band[0] < MIN_RULE_LENGTH);
+        for (double[] band : bands) {
+            double height = band[2] - band[3];
+            for (double[] other : bands) {
+                if (other == band || Math.abs(other[0] - band[0]) > FRAME_END_EPSILON
+                    || Math.abs(other[1] - band[1]) > FRAME_END_EPSILON) {
+                    continue;
+                }
+                double gap = Math.max(other[3] - band[2], band[3] - other[2]);
+                if (gap >= -SAME_Y_EPSILON && gap <= MAX_BAND_GAP_RATIO * height) {
+                    striped.add(band);
+                    break;
+                }
+            }
+        }
+        return striped;
+    }
+
+    private static List<Rule> bandEdges(List<double[]> bands, Integer pageNumber) {
+        List<Rule> edges = new ArrayList<>();
+        for (double[] band : bands) {
+            edges.add(new Rule(pageNumber, band[0], band[1], band[2]));
+            edges.add(new Rule(pageNumber, band[0], band[1], band[3]));
+        }
+        return edges;
+    }
+
+    private static boolean insideBand(IObject content, List<double[]> bands) {
+        for (double[] band : bands) {
+            if (content.getLeftX() >= band[0] - SAME_Y_EPSILON && content.getRightX() <= band[1] + SAME_Y_EPSILON
+                && content.getTopY() <= band[2] + SAME_Y_EPSILON && content.getBottomY() >= band[3] - SAME_Y_EPSILON) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Text lines whose middle lies between the two rules and inside [left, right]. */
@@ -200,7 +298,15 @@ public class RuledTableProcessor extends AbstractTableProcessor {
      * table rules) or a figure, not a rule-framed table.
      */
     private static boolean containsGraphics(List<IObject> contents, double topY, double bottomY,
-                                            double left, double right) {
+                                            double left, double right, List<double[]> bands) {
+        boolean striped = false;
+        for (double[] band : bands) {
+            if (band[2] <= topY + SAME_Y_EPSILON && band[3] >= bottomY - SAME_Y_EPSILON
+                && Math.abs(band[0] - left) <= FRAME_END_EPSILON && Math.abs(band[1] - right) <= FRAME_END_EPSILON) {
+                striped = true;
+                break;
+            }
+        }
         for (IObject content : contents) {
             boolean graphic = content instanceof ImageChunk;
             if (content instanceof LineChunk) {
@@ -218,7 +324,11 @@ public class RuledTableProcessor extends AbstractTableProcessor {
                         || Math.abs(content.getLeftX() - left) <= FRAME_END_EPSILON)
                     && (Math.abs(endX - right) <= FRAME_END_EPSILON
                         || Math.abs(content.getRightX() - right) <= FRAME_END_EPSILON);
-                graphic = !rule && !shading;
+                // In a zebra-striped table, the stripes' cell fills and thin column
+                // dividers belong to the table.
+                boolean stripe = striped && (insideBand(content, bands)
+                    || (!line.isHorizontalLine() && line.getWidth() <= MAX_RULE_THICKNESS));
+                graphic = !rule && !shading && !stripe;
             }
             if (!graphic) {
                 continue;
@@ -256,11 +366,11 @@ public class RuledTableProcessor extends AbstractTableProcessor {
         return multiCell > 0 && multiCell >= lines.size() * MIN_MULTI_CELL_ROWS_RATIO;
     }
 
-    private static TableBorder buildTable(List<IObject> contents, Rule top, Rule bottom) {
+    private static TableBorder buildTable(List<IObject> contents, Rule top, Rule bottom, List<double[]> bands) {
         double left = top.left;
         double right = top.right;
         List<Line> lines = collectLines(contents, top.y, bottom.y, left, right);
-        if (lines.size() < 2 || !looksTabular(lines) || containsGraphics(contents, top.y, bottom.y, left, right)) {
+        if (lines.size() < 2 || !looksTabular(lines) || containsGraphics(contents, top.y, bottom.y, left, right, bands)) {
             return null;
         }
         List<Double> separators = findColumnSeparators(lines, left, right);

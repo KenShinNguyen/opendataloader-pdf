@@ -314,4 +314,33 @@ public class MarkdownGeneratorTest {
 
         assertEquals("Hello ~~world~~", sb.toString());
     }
+
+    // ----- table cell separators -----
+
+    /**
+     * A cell whose contents end with a divider line (not written to Markdown) must not
+     * end with the line break that separates two written contents.
+     */
+    @Test
+    void testTableCellEndingWithUnsupportedContentHasNoTrailingBreak() throws java.io.IOException {
+        java.io.StringWriter writer = new java.io.StringWriter();
+        MarkdownGenerator generator = new MarkdownGenerator(writer, new Config());
+        org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainers.setKeepLineBreaks(false);
+        org.verapdf.wcag.algorithms.entities.SemanticParagraph paragraph =
+            new org.verapdf.wcag.algorithms.entities.SemanticParagraph();
+        paragraph.add(new org.verapdf.wcag.algorithms.entities.content.TextLine(
+            new org.verapdf.wcag.algorithms.entities.content.TextChunk(
+                new org.verapdf.wcag.algorithms.entities.geometry.BoundingBox(0, 200, 566, 226, 577),
+                "2454", 11, 566)));
+        java.util.List<org.verapdf.wcag.algorithms.entities.IObject> contents = new java.util.ArrayList<>();
+        contents.add(paragraph);
+        contents.add(new org.verapdf.wcag.algorithms.entities.content.LineChunk(0, 173, 564, 173, 579, 0.5));
+
+        generator.enterTable();
+        generator.writeContents(contents, true);
+        generator.leaveTable();
+        writer.flush();
+
+        assertEquals("2454", writer.toString());
+    }
 }
