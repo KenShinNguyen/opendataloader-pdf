@@ -30,6 +30,7 @@ import org.opendataloader.pdf.text.TextGenerator;
 import org.opendataloader.pdf.utils.ContentSanitizer;
 import org.opendataloader.pdf.utils.FileUtils;
 import org.opendataloader.pdf.utils.ImagesUtils;
+import org.opendataloader.pdf.utils.PdfRepairer;
 import org.opendataloader.pdf.utils.TextNodeUtils;
 import org.verapdf.as.ASAtom;
 import org.verapdf.containers.StaticCoreContainers;
@@ -46,7 +47,9 @@ import org.verapdf.pd.PDDocument;
 import org.verapdf.tools.StaticResources;
 import org.verapdf.wcag.algorithms.entities.IObject;
 import org.verapdf.wcag.algorithms.entities.SemanticTextNode;
+import org.verapdf.wcag.algorithms.entities.content.ImageChunk;
 import org.verapdf.wcag.algorithms.entities.content.LineChunk;
+import org.verapdf.wcag.algorithms.entities.content.TextChunk;
 import org.verapdf.wcag.algorithms.entities.geometry.BoundingBox;
 import org.verapdf.wcag.algorithms.entities.tables.TableBordersCollection;
 import org.verapdf.wcag.algorithms.semanticalgorithms.consumers.LinesPreprocessingConsumer;
@@ -102,6 +105,8 @@ public class DocumentProcessor {
             }
         });
         clearCleanupStep("ImagesUtils", StaticContainers::closeImagesUtils);
+        // After the document is closed: Windows refuses to delete open files.
+        clearCleanupStep("RepairedCopy", DocumentProcessor::deleteRepairedCopy);
 
         clearCleanupStep("StaticResources", StaticResources::clear);
         clearCleanupStep("StaticContainers", () -> StaticContainers.updateContainers(null));
@@ -279,6 +284,10 @@ public class DocumentProcessor {
         final boolean isDataLoader = StaticContainers.isDataLoader();
         final var isIgnoreCharsWithoutUnicode = StaticContainers.getIsIgnoreCharactersWithoutUnicode();
         final var textLineSpaceRatio = StaticContainers.getTextLineSpaceRatio();
+        // Not inputPdfName/config: preprocessing may have swapped in a
+        // repaired copy, and workers must reopen the bytes veraPDF parsed.
+        final String parsedFileName = StaticContainers.getFileName();
+        final String parsedPassword = StaticContainers.getPassword();
 
         // Capture StaticLayoutContainers state (shared mutable — synchronized list for headings)
         final var headings = StaticLayoutContainers.getHeadings();
@@ -298,8 +307,8 @@ public class DocumentProcessor {
             StaticContainers.setKeepLineBreaks(keepLineBreaks);
             StaticContainers.setIsDataLoader(isDataLoader);
             StaticContainers.setIsIgnoreCharactersWithoutUnicode(isIgnoreCharsWithoutUnicode);
-            StaticContainers.setFileName(inputPdfName);
-            StaticContainers.setPassword(config.getPassword());
+            StaticContainers.setFileName(parsedFileName);
+            StaticContainers.setPassword(parsedPassword);
             // Project StaticLayoutContainers — share the same headings list across workers
             StaticLayoutContainers.setHeadings(headings);
             StaticLayoutContainers.setCurrentContentId(contentId);
@@ -350,6 +359,8 @@ public class DocumentProcessor {
                     }
                 }
             }
+
+            warnAboutImageOnlyPages(contents, pagesToProcess);
 
             // Structured processing is always enabled — auto-tagging needs headings,
             // lists, tables, and captions regardless of output format flags.
@@ -691,21 +702,34 @@ public class DocumentProcessor {
         validateTempDirWritable();
         validatePdfMagicNumber(pdfName);
         updateStaticContainers(config);
+        deleteRepairedCopy();
         PDDocument pdDocument;
+        String parsedPdfName = pdfName;
         try {
             pdDocument = new PDDocument(pdfName);
         } catch (InvalidPasswordException pw) {
             // Encrypted PDFs are not a content-validity failure — let the
             // password-handling branch in callers (e.g. CLIMain) take over.
             throw pw;
-        } catch (IOException cause) {
+        } catch (IOException | RuntimeException cause) {
             // Magic number was present, so the user expected a real PDF, but
-            // veraPDF could not parse the document (truncated download, body
-            // corruption, missing xref). Surface a friendly message instead
-            // of letting the raw veraPDF IOException leak as a stack trace.
-            throw new InvalidPdfFileException(
-                "'" + displayName(pdfName) + "' is not a valid PDF file (corrupted or truncated content).",
-                cause);
+            // veraPDF could not parse the document (stale or missing xref,
+            // bad startxref, bytes after %%EOF, truncated download). veraPDF
+            // is a validator and never reconstructs; try a lenient rebuild
+            // before giving up. RuntimeException is included because some
+            // xref failures surface as IllegalArgumentException from seek().
+            PdfRepairer.Result repaired = tryRepair(pdfName, config.getPassword(), cause);
+            try {
+                pdDocument = new PDDocument(repaired.getPath().toString());
+            } catch (IOException | RuntimeException second) {
+                repaired.delete();
+                cause.addSuppressed(second);
+                throw invalidPdf(pdfName, cause);
+            }
+            REPAIRED_COPY.set(repaired);
+            parsedPdfName = repaired.getPath().toString();
+            LOGGER.log(Level.WARNING, () -> "'" + displayName(pdfName) + "' has a damaged file structure ("
+                + cause.getMessage() + "); extracted from a repaired copy.");
         }
         StaticResources.setDocument(pdDocument);
         GFSAPDFDocument document = new GFSAPDFDocument(pdDocument);
@@ -723,8 +747,10 @@ public class DocumentProcessor {
                 LOGGER.log(Level.WARNING, "The document has no structure tree. The 'use-struct-tree' option will be ignored.");
             }
         }
-        StaticContainers.setFileName(pdfName);
-        StaticContainers.setPassword(config.getPassword());
+        // Consumers that reopen the file (page rendering for images and
+        // hidden-text detection) must read the same bytes veraPDF parsed.
+        StaticContainers.setFileName(parsedPdfName);
+        StaticContainers.setPassword(REPAIRED_COPY.get() != null ? null : config.getPassword());
         StaticContainers.setIsDataLoader(true);
         StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
         StaticResources.setIsFontProgramsParsing(true);
@@ -741,23 +767,140 @@ public class DocumentProcessor {
     }
 
     /**
+     * Logs a warning when pages carry images but no extractable text — a
+     * scanned or image-only document. Without OCR such pages come out as a
+     * bare image reference, which otherwise looks like a silent extraction
+     * failure. Runs on the filtered raw content, before any structuring.
+     *
+     * @param contents       per-page filtered contents
+     * @param pagesToProcess the selected pages, or {@code null} for all
+     * @return the 1-based numbers of the image-only pages
+     */
+    static List<Integer> warnAboutImageOnlyPages(List<List<IObject>> contents, Set<Integer> pagesToProcess) {
+        List<Integer> imageOnlyPages = new ArrayList<>();
+        int processedPages = 0;
+        for (int pageNumber = 0; pageNumber < contents.size(); pageNumber++) {
+            List<IObject> pageContents = contents.get(pageNumber);
+            if (!shouldProcessPage(pageNumber, pagesToProcess) || pageContents == null) {
+                continue;
+            }
+            processedPages++;
+            boolean hasImage = false;
+            boolean hasText = false;
+            for (IObject content : pageContents) {
+                if (content instanceof ImageChunk) {
+                    hasImage = true;
+                } else if (content instanceof TextChunk && !((TextChunk) content).isEmpty()
+                        && !((TextChunk) content).isWhiteSpaceChunk()) {
+                    hasText = true;
+                    break;
+                }
+            }
+            if (hasImage && !hasText) {
+                imageOnlyPages.add(pageNumber + 1);
+            }
+        }
+        if (!imageOnlyPages.isEmpty()) {
+            String which = imageOnlyPages.size() == processedPages ? "All " + processedPages + " page(s)"
+                : imageOnlyPages.size() + " of " + processedPages + " page(s) " + abbreviate(imageOnlyPages);
+            LOGGER.log(Level.WARNING, which + " contain images but no extractable text (scanned or image-only). "
+                + "Text on them needs OCR: run the hybrid backend with --force-ocr "
+                + "(opendataloader-pdf-hybrid --force-ocr) and convert with --hybrid docling-fast.");
+        }
+        return imageOnlyPages;
+    }
+
+    private static String abbreviate(List<Integer> pages) {
+        int shown = Math.min(pages.size(), 10);
+        String list = pages.subList(0, shown).stream().map(String::valueOf).collect(Collectors.joining(", "));
+        return (pages.size() == 1 ? "(page " : "(pages ") + list + (pages.size() > shown ? ", ..." : "") + ")";
+    }
+
+    /**
+     * Repaired temporary copy of the PDF currently being processed on this
+     * thread, if veraPDF could not parse the original. Only the calling
+     * thread opens and closes documents, so worker threads never read it.
+     */
+    private static final ThreadLocal<PdfRepairer.Result> REPAIRED_COPY = new ThreadLocal<>();
+
+    /**
+     * Whether the document being processed came from an encrypted file that
+     * was decrypted into a repaired copy. Encryption-specific policy (such
+     * as refusing tagged-PDF output) must consult this, because the copy
+     * itself no longer carries an /Encrypt dictionary.
+     *
+     * @return true if the source of the current document was encrypted
+     */
+    public static boolean isRepairedFromEncryptedSource() {
+        PdfRepairer.Result repaired = REPAIRED_COPY.get();
+        return repaired != null && repaired.wasEncrypted();
+    }
+
+    /**
+     * Returns the file the current document was actually parsed from: the
+     * repaired temporary copy if the original needed repair, otherwise
+     * {@code inputPdfName}. Only meaningful on the thread that called
+     * {@link #preprocessing}.
+     *
+     * @param inputPdfName the original input path
+     * @return the path to read the document's bytes from
+     */
+    public static String getParsedPdfPath(String inputPdfName) {
+        PdfRepairer.Result repaired = REPAIRED_COPY.get();
+        return repaired != null ? repaired.getPath().toString() : inputPdfName;
+    }
+
+    private static PdfRepairer.Result tryRepair(String pdfName, String password, Exception cause)
+            throws IOException {
+        try {
+            return PdfRepairer.repair(Path.of(pdfName), password);
+        } catch (org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException pw) {
+            // Damaged AND encrypted: report the password problem, which is the
+            // one the user can act on.
+            throw new InvalidPasswordException(pw.getMessage());
+        } catch (IOException | RuntimeException repairFailure) {
+            cause.addSuppressed(repairFailure);
+            throw invalidPdf(pdfName, cause);
+        }
+    }
+
+    private static InvalidPdfFileException invalidPdf(String pdfName, Exception cause) {
+        return new InvalidPdfFileException(
+            "'" + displayName(pdfName) + "' is not a valid PDF file (corrupted or truncated content).",
+            cause);
+    }
+
+    private static void deleteRepairedCopy() {
+        PdfRepairer.Result repaired = REPAIRED_COPY.get();
+        if (repaired != null) {
+            REPAIRED_COPY.remove();
+            repaired.delete();
+        }
+    }
+
+    /**
      * Verifies the input file contains the PDF magic number ({@code %PDF-})
-     * within its first 1024 bytes.
+     * within its first {@value #MAGIC_NUMBER_SEARCH_WINDOW} bytes.
      *
      * <p>ISO 32000-1 §7.5.2 allows the {@code %PDF-} header to appear "near
      * the beginning" of the file rather than strictly at byte 0; real-world
-     * PDFs sometimes have a leading UTF-8 BOM or whitespace. A 1024-byte
-     * search window matches that tolerance while still rejecting any
-     * JPG/PNG/HTML/empty file.
+     * PDFs sometimes have a leading UTF-8 BOM or whitespace, and files saved
+     * from mail or HTTP tools can carry a few KB of envelope headers in
+     * front. Viewers accept those, so the window is generous; a header that
+     * far in usually also breaks the xref offsets, which the repair path in
+     * {@link #preprocessing} handles. The guard still rejects any
+     * JPG/PNG/HTML/empty file, none of which contain {@code %PDF-}.
      *
      * @throws InvalidPdfFileException if the magic number is not present
      * @throws IOException if the file cannot be opened or read
      */
+    private static final int MAGIC_NUMBER_SEARCH_WINDOW = 64 * 1024;
+
     private static void validatePdfMagicNumber(String pdfName) throws IOException {
         Path path = Path.of(pdfName);
         byte[] head;
         try (InputStream in = Files.newInputStream(path)) {
-            head = in.readNBytes(1024);
+            head = in.readNBytes(MAGIC_NUMBER_SEARCH_WINDOW);
         }
         byte[] marker = "%PDF-".getBytes(StandardCharsets.US_ASCII);
         if (indexOfBytes(head, marker) < 0) {

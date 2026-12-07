@@ -156,9 +156,35 @@ public class CLIMain {
      * on the command line is reported as an error, while non-PDF files inside a
      * directory are silently skipped (preserves batch-folder processing).
      */
+    /**
+     * Explains the usual cause when a path with non-ASCII characters (for
+     * example Vietnamese, Chinese or Korean file names) is not found: the JVM
+     * decodes command-line arguments and file names with the platform
+     * encoding ({@code sun.jnu.encoding}), and under a non-UTF-8 locale every
+     * character it cannot represent becomes {@code '?'}. That is common in
+     * Docker images, cron jobs and CI runners where {@code LANG} is unset.
+     */
+    static String filenameEncodingHint(String path) {
+        String jnuEncoding = System.getProperty("sun.jnu.encoding", "");
+        boolean lossyEncoding = !jnuEncoding.toUpperCase(Locale.ROOT).replace("-", "").equals("UTF8");
+        boolean looksMangled = path.indexOf('?') >= 0 || path.indexOf('\uFFFD') >= 0;
+        if (!lossyEncoding || !looksMangled) {
+            return "";
+        }
+        boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+        return " The path may contain characters the system encoding (" + jnuEncoding
+            + ") cannot represent, so Java received '?' in their place. "
+            + (windows
+                ? "Enable 'Use Unicode UTF-8 for worldwide language support' in Windows region settings, "
+                    + "or rename the file/folder using ASCII characters only."
+                : "Run with a UTF-8 locale (e.g. LC_ALL=C.UTF-8), "
+                    + "or rename the file/folder using ASCII characters only.");
+    }
+
     private static PathResult processPath(File file, Config config, InputSource source) {
         if (!file.exists()) {
-            LOGGER.log(Level.WARNING, "File or folder " + file.getAbsolutePath() + " not found.");
+            LOGGER.log(Level.WARNING, "File or folder " + file.getAbsolutePath() + " not found."
+                + filenameEncodingHint(file.getPath()));
             return new PathResult(false, 0);
         }
         if (file.isDirectory()) {
