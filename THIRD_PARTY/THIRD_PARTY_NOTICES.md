@@ -65,9 +65,9 @@ The following components include software developed at The Apache Software Found
 - `any-promise` (1.3.0): Copyright (c) 2014-2016 Kevin Beaty
 - `anyio` (4.9.0): Copyright (c) 2018 Alex Grönholm
 - `Apache Commons Logging` (1.3.4): Copyright (c) 1989-2024 Free Software Foundation and The Apache Software Foundation, Copyright (c) 2013-2022 Oracle and/or its affiliates.
-- `Apache PDFBox` (3.0.4): Copyright (c) 1990-2024 Adobe Systems Incorporated, www.pdfbox.org, Harald Kuhr, Google Corporation, Red Hat Inc., Unicode Inc., The Apache Software Foundation, GitHub Inc.
-- `Apache PDFBox FontBox` (3.0.4): Copyright (c) 2006-2024 www.fontbox.org, The Apache Software Foundation, Grzegorz Luk, Lohit Fonts Project, Unicode Inc.
-- `Apache PDFBox io` (3.0.4): Copyright (c) 2002-2024 The Apache Software Foundation
+- `Apache PDFBox` (3.0.8): Copyright (c) 1990-2026 Adobe Systems Incorporated, www.pdfbox.org, Harald Kuhr, Google Corporation, Red Hat Inc., Unicode Inc., The Apache Software Foundation, GitHub Inc.
+- `Apache PDFBox FontBox` (3.0.8): Copyright (c) 2006-2026 www.fontbox.org, The Apache Software Foundation, Grzegorz Luk, Lohit Fonts Project, Unicode Inc.
+- `Apache PDFBox io` (3.0.8): Copyright (c) 2002-2026 The Apache Software Foundation
 - `assertion-error` (2.0.1): Copyright (c) 2013 Jake Luer
 - `AssertJ - Fluent Assertions for Java` (3.27.7): Copyright (c) 1989-2026 Free Software Foundation, Bitstream Inc., Tavmjong Bah, Oracle and/or its affiliates, the original author or authors.
 - `balanced-match` (1.0.2): Copyright (c) 2013 Julian Gruber
@@ -154,7 +154,7 @@ The following components include software developed at The Apache Software Found
 - `orjson` (3.10.15): Copyright (c) 1991-2023 Alex Crichton, Milo Yip, Ryohei Machida, The Rust Project Developers, Andrew Gallant, Nicholas Allegra, Nikolai Vazquez, The bytecount Developers, PyO3 Project, Sergio Benitez, Ashley Mannix, The Servo Project Developers, YaoYuan, Parker Timmerman, Stephen M. Coakley, The Uuid Project Developers, Ulf Adams, Unicode Inc., winapi-rs developers
 - `Packaging` (24.2): Copyright (c) 2017-Present Ofek Lev
 - `pathe` (2.0.3): Copyright (c) 2023-Present Fabio Spampinato
-- `PDFBox JBIG2 ImageIO plugin` (3.0.3): Copyright (c) 1995-2019 levigo holding GmbH, The Apache Software Foundation
+- `PDFBox JBIG2 ImageIO plugin` (3.0.5): Copyright (c) 1995-2019 levigo holding GmbH, The Apache Software Foundation
 - `picocolors` (1.1.1): Copyright (c) 2021-2024 Oleksii Raspopov, Kostiantyn Denysov, Anton Verinov
 - `picomatch` (4.0.3): Copyright (c) 2017-Present Jon Schlinkert
 - `pirates` (4.0.7): Copyright (c) 2015-2018 Ari Porad

@@ -60,6 +60,9 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <verapdf.version>1.31.146</verapdf.version>
         <verapdf.wcag.algs.version>1.31.43</verapdf.wcag.algs.version>
+        <!-- Pinned here rather than inherited from wcag-algorithms (3.0.4 there). -->
+        <pdfbox.version>3.0.8</pdfbox.version>
+        <jbig2.imageio.version>3.0.5</jbig2.imageio.version>
         <jackson.databind.version>2.22.1</jackson.databind.version>
         <junit.jupiter.version>6.1.2</junit.jupiter.version>
         <assertj.version>3.27.7</assertj.version>
@@ -98,6 +101,33 @@
                 <version>${okhttp.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <!--
+              PDFBox does the parsing, repair and rendering (DocumentProcessor,
+              PdfRepairer, PDFWriter) but used to arrive only transitively through
+              wcag-algorithms, at whatever version that release happened to pin.
+              Managing all four artifacts here keeps them in lock-step, so a
+              newer pdfbox never runs against an older fontbox or pdfbox-io.
+            -->
+            <dependency>
+                <groupId>org.apache.pdfbox</groupId>
+                <artifactId>pdfbox</artifactId>
+                <version>${pdfbox.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.pdfbox</groupId>
+                <artifactId>pdfbox-io</artifactId>
+                <version>${pdfbox.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.pdfbox</groupId>
+                <artifactId>fontbox</artifactId>
+                <version>${pdfbox.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.pdfbox</groupId>
+                <artifactId>jbig2-imageio</artifactId>
+                <version>${jbig2.imageio.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.verapdf</groupId>

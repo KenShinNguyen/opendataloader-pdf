@@ -106,8 +106,9 @@ Hancom, Inc. distributes the veraPDF components under the Mozilla Public License
 | any-promise | 1.3.0 | MIT | http://github.com/kevinbeaty/any-promise |
 | anyio | 4.9.0 | MIT | https://pypi.org/project/anyio/ |
 | Apache Commons Logging | 1.3.4 | Apache-2.0 | http://commons.apache.org/proper/commons-logging/ |
-| Apache PDFBox | 3.0.4 | Apache-2.0 | https://pdfbox.apache.org/ |
-| Apache PDFBox io | 3.0.4 | Apache-2.0 | https://repo1.maven.org/maven2/org/apache/pdfbox/pdfbox-io/ |
+| Apache PDFBox | 3.0.8 | Apache-2.0 | https://pdfbox.apache.org/ |
+| Apache PDFBox FontBox | 3.0.8 | Apache-2.0 | https://pdfbox.apache.org/ |
+| Apache PDFBox io | 3.0.8 | Apache-2.0 | https://repo1.maven.org/maven2/org/apache/pdfbox/pdfbox-io/ |
 | API Guardian | 1.1.2 | Apache-2.0 | https://repo1.maven.org/maven2/org/apiguardian/apiguardian-api/1.1.2/ |
 | assertion-error | 2.0.1 | MIT | https://github.com/chaijs/assertion-error |
 | AssertJ - Fluent Assertions for Java | 3.27.7 | Apache-2.0 | https://assertj.github.io/doc/ |
@@ -250,7 +251,7 @@ Hancom, Inc. distributes the veraPDF components under the Mozilla Public License
 | path-key | 3.1.1 | MIT | https://github.com/sindresorhus/path-key |
 | path-scurry | 1.11.1, 2.0.1 | Blue Oak 1.0.0 | https://github.com/isaacs/path-walker |
 | pathe | 2.0.3 | MIT | https://github.com/unjs/pathe |
-| PDFBox JBIG2 ImageIO plugin | 3.0.3 | Apache-2.0 | https://www.apache.org/jbig2-imageio/ |
+| PDFBox JBIG2 ImageIO plugin | 3.0.5 | Apache-2.0 | https://www.apache.org/jbig2-imageio/ |
 | picocolors | 1.1.1 | ISC | https://github.com/alexeyraspopov/picocolors |
 | picomatch | 4.0.3 | MIT | https://github.com/micromatch/picomatch |
 | pirates | 4.0.7 | MIT | https://github.com/ariporad/pirates |
