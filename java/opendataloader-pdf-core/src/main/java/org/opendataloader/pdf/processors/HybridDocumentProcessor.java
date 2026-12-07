@@ -653,8 +653,9 @@ public class HybridDocumentProcessor {
             LOGGER.log(Level.FINE, "fetchHealth failed");
         }
 
-        // Read PDF bytes
-        byte[] pdfBytes = Files.readAllBytes(Path.of(inputPdfName));
+        // Read PDF bytes — from the repaired copy when the original was
+        // damaged, so the backend sees the same pages veraPDF parsed.
+        byte[] pdfBytes = Files.readAllBytes(Path.of(DocumentProcessor.getParsedPdfPath(inputPdfName)));
 
         // Determine required output formats based on config
         Set<OutputFormat> outputFormats = determineOutputFormats(config);

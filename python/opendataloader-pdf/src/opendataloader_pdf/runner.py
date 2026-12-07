@@ -2,12 +2,45 @@
 Low-level JAR runner for opendataloader-pdf.
 """
 import importlib.resources as resources
+import os
 import subprocess
 import sys
-from typing import List
+from typing import Dict, List, Optional
 
 # The consistent name of the JAR file bundled with the package
 _JAR_NAME = "opendataloader-pdf-cli.jar"
+
+
+def _is_utf8_locale_name(name: str) -> bool:
+    normalized = name.lower().replace("-", "").replace("_", "")
+    return "utf8" in normalized
+
+
+def _java_env() -> Optional[Dict[str, str]]:
+    """Environment for the Java subprocess, or None to inherit unchanged.
+
+    On Linux the JVM decodes command-line arguments and file names with the
+    locale's codeset. Under a non-UTF-8 locale (LANG unset, "C" or "POSIX" —
+    the default in most Docker images, cron jobs and CI runners) every
+    non-ASCII character in a path becomes '?', so a file such as
+    "Báo cáo tài chính.pdf" is reported as not found. Python itself already
+    handles such paths (PEP 538/540), so the mismatch only bites the Java
+    side; run it under C.UTF-8 in that case. macOS JVMs always use UTF-8, and
+    Windows does not use the POSIX locale variables at all.
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+    effective = (
+        os.environ.get("LC_ALL")
+        or os.environ.get("LC_CTYPE")
+        or os.environ.get("LANG")
+        or ""
+    )
+    if _is_utf8_locale_name(effective):
+        return None
+    env = dict(os.environ)
+    env["LC_ALL"] = "C.UTF-8"
+    return env
 
 
 def run_jar(args: List[str], quiet: bool = False) -> str:
@@ -42,6 +75,7 @@ def run_jar(args: List[str], quiet: bool = False) -> str:
                     check=True,
                     encoding="utf-8",
                     errors="replace",
+                    env=_java_env(),
                 )
                 if result.stdout:
                     if hasattr(sys.stdout, "buffer"):
@@ -61,6 +95,7 @@ def run_jar(args: List[str], quiet: bool = False) -> str:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                env=_java_env(),
             ) as process:
                 output_lines: List[str] = []
                 for line in process.stdout:

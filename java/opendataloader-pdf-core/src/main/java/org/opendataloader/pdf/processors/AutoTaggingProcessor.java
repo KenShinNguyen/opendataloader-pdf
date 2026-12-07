@@ -106,7 +106,9 @@ public class AutoTaggingProcessor {
      */
     public static synchronized void createTaggedPDF(File inputPDF, String outputFolder, PDDocument document, List<List<IObject>> contents) throws IOException {
         COSObject encrypt = document.getDocument().getTrailer().getEncrypt();
-        if (encrypt != null && !encrypt.empty()) {
+        // A damaged encrypted source is decrypted into a repaired copy, which
+        // has no /Encrypt of its own — keep the policy keyed to the source.
+        if ((encrypt != null && !encrypt.empty()) || DocumentProcessor.isRepairedFromEncryptedSource()) {
             throw new EncryptedTaggedPdfNotSupportedException(
                 "'" + inputPDF.getName() + "' is encrypted; tagged-pdf conversion is not supported for encrypted documents.");
         }

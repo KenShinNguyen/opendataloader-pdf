@@ -24,6 +24,29 @@ interface JarExecutionOptions {
   streamOutput?: boolean;
 }
 
+/**
+ * Environment for the Java subprocess, or undefined to inherit unchanged.
+ *
+ * On Linux the JVM decodes command-line arguments and file names with the
+ * locale's codeset. Under a non-UTF-8 locale (LANG unset, "C" or "POSIX" — the
+ * default in most Docker images, cron jobs and CI runners) every non-ASCII
+ * character in a path becomes '?', so a file such as "Báo cáo tài chính.pdf"
+ * is reported as not found. Node itself handles such paths, so the mismatch
+ * only bites the Java side; run it under C.UTF-8 in that case. macOS JVMs
+ * always use UTF-8, and Windows does not use the POSIX locale variables.
+ *
+ * @internal exported for tests
+ */
+export function _javaEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv | undefined {
+  if (platform !== 'linux') return undefined;
+  const effective = env.LC_ALL || env.LC_CTYPE || env.LANG || '';
+  if (/utf-?8/i.test(effective)) return undefined;
+  return { ...env, LC_ALL: 'C.UTF-8' };
+}
+
 function executeJar(args: string[], executionOptions: JarExecutionOptions = {}): Promise<string> {
   const { streamOutput = false } = executionOptions;
 
@@ -48,7 +71,8 @@ function executeJar(args: string[], executionOptions: JarExecutionOptions = {}):
       ...args,
     ];
 
-    const javaProcess = spawn(command, commandArgs);
+    const javaEnv = _javaEnv();
+    const javaProcess = javaEnv ? spawn(command, commandArgs, { env: javaEnv }) : spawn(command, commandArgs);
 
     let stdout = '';
     let stderr = '';

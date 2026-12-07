@@ -151,3 +151,54 @@ def test_quiet_failure_prints_captured_streams_once(monkeypatch, capsys, patched
     assert "Stderr: captured stderr text" in err
     assert "Error running opendataloader-pdf CLI." in err
     assert "Return code: 2" in err
+
+
+@pytest.mark.parametrize(
+    "env, expect_override",
+    [
+        ({}, True),
+        ({"LANG": "C"}, True),
+        ({"LC_ALL": "POSIX", "LANG": "en_US.UTF-8"}, True),
+        ({"LANG": "en_US.UTF-8"}, False),
+        ({"LC_CTYPE": "vi_VN.utf8"}, False),
+        ({"LC_ALL": "C.UTF-8"}, False),
+    ],
+)
+def test_java_env_forces_utf8_locale_on_linux(monkeypatch, env, expect_override):
+    """Under a non-UTF-8 locale the JVM turns non-ASCII path characters into
+    '?' and reports the file as not found; the runner must hand Java a UTF-8
+    locale in that case and leave a UTF-8 one alone."""
+    monkeypatch.setattr(runner.sys, "platform", "linux")
+    for name in ("LC_ALL", "LC_CTYPE", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    result = runner._java_env()
+
+    if expect_override:
+        assert result is not None
+        assert result["LC_ALL"] == "C.UTF-8"
+    else:
+        assert result is None
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_java_env_untouched_off_linux(monkeypatch, platform):
+    monkeypatch.setattr(runner.sys, "platform", platform)
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LANG", raising=False)
+    assert runner._java_env() is None
+
+
+def test_run_jar_passes_java_env(monkeypatch, patched_jar):
+    seen = {}
+
+    def fake_run(*_a, **kw):
+        seen["env"] = kw.get("env")
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(runner, "_java_env", lambda: {"LC_ALL": "C.UTF-8"})
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    runner.run_jar(["--help"], quiet=True)
+    assert seen["env"] == {"LC_ALL": "C.UTF-8"}

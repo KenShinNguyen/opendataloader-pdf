@@ -669,4 +669,27 @@ class CLIMainTest {
             System.setOut(originalOut);
         }
     }
+
+    @Test
+    void filenameEncodingHintExplainsMangledNonAsciiPath() {
+        String original = System.getProperty("sun.jnu.encoding");
+        try {
+            System.setProperty("sun.jnu.encoding", "ANSI_X3.4-1968");
+            String hint = CLIMain.filenameEncodingHint("/data/B?o c?o t?i ch?nh.pdf");
+            assertTrue(hint.contains("ANSI_X3.4-1968"), hint);
+            assertTrue(hint.contains("ASCII"), hint);
+            assertEquals("", CLIMain.filenameEncodingHint("/data/report.pdf"),
+                "a plain missing file must not get the encoding hint");
+
+            System.setProperty("sun.jnu.encoding", "UTF-8");
+            assertEquals("", CLIMain.filenameEncodingHint("/data/what?.pdf"),
+                "under UTF-8 a '?' is a real character, not a decoding loss");
+        } finally {
+            if (original == null) {
+                System.clearProperty("sun.jnu.encoding");
+            } else {
+                System.setProperty("sun.jnu.encoding", original);
+            }
+        }
+    }
 }
