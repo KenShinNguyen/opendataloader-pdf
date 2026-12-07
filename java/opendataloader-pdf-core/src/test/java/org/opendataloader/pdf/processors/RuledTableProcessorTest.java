@@ -150,6 +150,33 @@ class RuledTableProcessorTest {
     }
 
     @Test
+    void shadingFromFilledRectangleIsAllowed() {
+        List<IObject> contents = booktabs();
+        // a filled rectangle becomes a line whose end points sit half its
+        // height inside the rectangle; only its bounding box matches the table
+        contents.add(new LineChunk(0, LEFT + 8, 688, RIGHT - 8, 688, 16));
+
+        assertEquals(1, RuledTableProcessor.detectTables(contents).size());
+    }
+
+    @Test
+    void wideTitleRowDoesNotEndTheTable() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(rule(720));
+        // a table title spanning most of the width, as in "Fish species on IUCN Red List"
+        contents.add(text("Fish species on the IUCN Red List here", LEFT + 10, 705));
+        row(contents, 685, "Model", "Score", "Size");
+        row(contents, 660, "Alpha", "52K", "7B");
+        row(contents, 645, "Beta", "100K", "13B");
+        contents.add(rule(635));
+
+        List<TableBorder> tables = RuledTableProcessor.detectTables(contents);
+
+        assertEquals(1, tables.size());
+        assertEquals(4, tables.get(0).getNumberOfRows());
+    }
+
+    @Test
     void rulesOfDifferentWidthDoNotFrameATable() {
         List<IObject> contents = new ArrayList<>();
         contents.add(rule(700));

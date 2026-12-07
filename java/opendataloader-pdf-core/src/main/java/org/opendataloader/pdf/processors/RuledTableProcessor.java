@@ -103,12 +103,13 @@ public class RuledTableProcessor extends AbstractTableProcessor {
                 if (previous.y - candidate.y > MAX_FRAME_GAP) {
                     break;
                 }
-                // A band with a prose line (a caption or paragraph between two
-                // tables) ends the frame. A band that is not tabular on its own,
-                // such as a header band holding one spanning cell, does not:
+                // Once a table is framed, a band with a prose line (a caption or
+                // paragraph before the next table) ends it. Before that, a wide
+                // one-cell line is a table title or spanning header, and a band
+                // that is not tabular on its own does not end the frame either:
                 // the region from the top rule is judged as a whole.
                 List<Line> band = collectLines(contents, previous.y, candidate.y, top.left, top.right);
-                if (band.isEmpty() || containsProse(band, top.right - top.left)) {
+                if (band.isEmpty() || (frame.size() > 1 && containsProse(band, top.right - top.left))) {
                     break;
                 }
                 if (looksTabular(collectLines(contents, top.y, candidate.y, top.left, top.right))) {
@@ -207,10 +208,16 @@ public class RuledTableProcessor extends AbstractTableProcessor {
                 boolean rule = line.isHorizontalLine() && line.getWidth() <= MAX_RULE_THICKNESS;
                 // a band as wide as the table is row shading; horizontal bar-chart
                 // bars have varying lengths
-                // (end points, not the bounding box, which line caps widen)
+                // Either the end points or the bounding box may match the table:
+                // a stroked band's box is widened by its line caps, a filled
+                // rectangle's end points are moved in by half its height.
+                double startX = Math.min(line.getStartX(), line.getEndX());
+                double endX = Math.max(line.getStartX(), line.getEndX());
                 boolean shading = line.isHorizontalLine()
-                    && Math.abs(Math.min(line.getStartX(), line.getEndX()) - left) <= FRAME_END_EPSILON
-                    && Math.abs(Math.max(line.getStartX(), line.getEndX()) - right) <= FRAME_END_EPSILON;
+                    && (Math.abs(startX - left) <= FRAME_END_EPSILON
+                        || Math.abs(content.getLeftX() - left) <= FRAME_END_EPSILON)
+                    && (Math.abs(endX - right) <= FRAME_END_EPSILON
+                        || Math.abs(content.getRightX() - right) <= FRAME_END_EPSILON);
                 graphic = !rule && !shading;
             }
             if (!graphic) {
