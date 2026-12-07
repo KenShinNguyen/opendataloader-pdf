@@ -366,7 +366,12 @@ public class DocumentProcessor {
             // lists, tables, and captions regardless of output format flags.
             boolean structured = true;
 
-            // ClusterTableProcessor: whole-document (must be sequential)
+            // RuledTableProcessor / ClusterTableProcessor: whole-document (must be sequential).
+            // Rule-framed tables go first: they are border-based, so they belong to the
+            // default method too, and cluster tables that overlap them are then skipped.
+            if (structured) {
+                new RuledTableProcessor().processTables(contents);
+            }
             if (structured && config.isClusterTableMethod()) {
                 new ClusterTableProcessor().processTables(contents);
             }

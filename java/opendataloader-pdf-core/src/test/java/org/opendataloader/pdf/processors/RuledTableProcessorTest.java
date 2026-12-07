@@ -1,0 +1,189 @@
+/*
+ * Copyright 2025-2026 Hancom Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.opendataloader.pdf.processors;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.verapdf.wcag.algorithms.entities.IObject;
+import org.verapdf.wcag.algorithms.entities.content.ImageChunk;
+import org.verapdf.wcag.algorithms.entities.content.LineChunk;
+import org.verapdf.wcag.algorithms.entities.content.TextChunk;
+import org.verapdf.wcag.algorithms.entities.geometry.BoundingBox;
+import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorder;
+import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderCell;
+import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainers;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Booktabs-style tables: rules above, under the header and below, no vertical
+ * lines. Coordinates are PDF points (y grows upwards); text is 10pt high.
+ */
+class RuledTableProcessorTest {
+
+    private static final double LEFT = 100;
+    private static final double RIGHT = 400;
+    private static final double[] COLUMNS = {110, 220, 320};
+
+    @BeforeEach
+    void setUp() {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+    }
+
+    private static TextChunk text(String value, double left, double baseline) {
+        double right = left + value.length() * 5;
+        TextChunk chunk = new TextChunk(new BoundingBox(0, left, baseline - 2, right, baseline + 8),
+            value, 10, baseline);
+        chunk.adjustSymbolEndsToBoundingBox(null);
+        return chunk;
+    }
+
+    private static LineChunk rule(double y) {
+        return new LineChunk(0, LEFT, y, RIGHT, y, 0.5);
+    }
+
+    private static void row(List<IObject> contents, double baseline, String... cells) {
+        for (int i = 0; i < cells.length; i++) {
+            if (cells[i] != null) {
+                contents.add(text(cells[i], COLUMNS[i], baseline));
+            }
+        }
+    }
+
+    /** Header row and two body rows between three rules. */
+    private static List<IObject> booktabs() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(rule(700));
+        row(contents, 685, "Model", "Score", "Size");
+        contents.add(rule(678));
+        row(contents, 660, "Alpha", "52K", "7B");
+        row(contents, 645, "Beta", "100K", "13B");
+        contents.add(rule(635));
+        return contents;
+    }
+
+    @Test
+    void detectsBooktabsTable() {
+        List<TableBorder> tables = RuledTableProcessor.detectTables(booktabs());
+
+        assertEquals(1, tables.size());
+        TableBorder table = tables.get(0);
+        assertEquals(3, table.getNumberOfRows());
+        assertEquals(3, table.getNumberOfColumns());
+        assertEquals(700, table.getTopY(), 0.01);
+        assertEquals(635, table.getBottomY(), 0.01);
+    }
+
+    @Test
+    void spanningHeaderBecomesOneCell() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(rule(720));
+        // a group header over columns 1 and 2 that covers the gap between them
+        contents.add(text("Training Datasets for models", 200, 705));
+        contents.add(rule(698));
+        row(contents, 685, "Model", "Score", "Size");
+        row(contents, 660, "Alpha", "52K", "7B");
+        row(contents, 645, "Beta", "100K", "13B");
+        contents.add(rule(635));
+
+        TableBorder table = RuledTableProcessor.detectTables(contents).get(0);
+
+        assertEquals(3, table.getNumberOfColumns());
+        TableBorderCell header = table.getCell(0, 1);
+        assertEquals(2, header.getColSpan());
+        assertTrue(table.getCell(0, 2) == header, "the spanned position holds the same cell");
+    }
+
+    @Test
+    void proseBetweenRulesIsNotATable() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(rule(700));
+        contents.add(text("This abstract sits in a box drawn with two rules", LEFT, 685));
+        contents.add(text("and its lines have no column gaps at all here.", LEFT, 670));
+        contents.add(rule(660));
+
+        assertTrue(RuledTableProcessor.detectTables(contents).isEmpty());
+    }
+
+    @Test
+    void chartWithGridlinesIsNotATable() {
+        List<IObject> contents = booktabs();
+        // a bar of a bar chart: a thick vertical line inside the "table"
+        contents.add(new LineChunk(0, 250, 600, 250, 690, 12));
+
+        assertTrue(RuledTableProcessor.detectTables(contents).isEmpty());
+    }
+
+    @Test
+    void imageBetweenRulesIsNotATable() {
+        List<IObject> contents = booktabs();
+        contents.add(new ImageChunk(new BoundingBox(0, 150, 640, 300, 690)));
+
+        assertTrue(RuledTableProcessor.detectTables(contents).isEmpty());
+    }
+
+    @Test
+    void fullWidthRowShadingIsAllowed() {
+        List<IObject> contents = booktabs();
+        // header shading: a 16pt band as wide as the table
+        contents.add(new LineChunk(0, LEFT, 688, RIGHT, 688, 16));
+
+        assertEquals(1, RuledTableProcessor.detectTables(contents).size());
+    }
+
+    @Test
+    void shadingFromFilledRectangleIsAllowed() {
+        List<IObject> contents = booktabs();
+        // a filled rectangle becomes a line whose end points sit half its
+        // height inside the rectangle; only its bounding box matches the table
+        contents.add(new LineChunk(0, LEFT + 8, 688, RIGHT - 8, 688, 16));
+
+        assertEquals(1, RuledTableProcessor.detectTables(contents).size());
+    }
+
+    @Test
+    void wideTitleRowDoesNotEndTheTable() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(rule(720));
+        // a table title spanning most of the width, as in "Fish species on IUCN Red List"
+        contents.add(text("Fish species on the IUCN Red List here", LEFT + 10, 705));
+        row(contents, 685, "Model", "Score", "Size");
+        row(contents, 660, "Alpha", "52K", "7B");
+        row(contents, 645, "Beta", "100K", "13B");
+        contents.add(rule(635));
+
+        List<TableBorder> tables = RuledTableProcessor.detectTables(contents);
+
+        assertEquals(1, tables.size());
+        assertEquals(4, tables.get(0).getNumberOfRows());
+    }
+
+    @Test
+    void rulesOfDifferentWidthDoNotFrameATable() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(rule(700));
+        row(contents, 685, "Model", "Score", "Size");
+        row(contents, 660, "Alpha", "52K", "7B");
+        contents.add(new LineChunk(0, LEFT, 635, RIGHT - 120, 635, 0.5));
+
+        assertTrue(RuledTableProcessor.detectTables(contents).isEmpty());
+    }
+}
