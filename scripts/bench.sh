@@ -22,13 +22,21 @@ BENCH_DIR="${BENCH_DIR:-/tmp/opendataloader-bench}"
 # Parse --skip-build flag (pass everything else through)
 SKIP_BUILD=false
 ARGS=()
+HAS_FORCE=false
 for arg in "$@"; do
     if [[ "$arg" == "--skip-build" ]]; then
         SKIP_BUILD=true
     else
+        [[ "$arg" == "--force" ]] && HAS_FORCE=true
         ARGS+=("$arg")
     fi
 done
+# The bench runner skips conversion when an earlier run left evaluation.json
+# behind and only re-scores those old predictions, so a second local run would
+# silently measure the previous JAR. Always convert with the JAR just built.
+if [[ "$HAS_FORCE" == false ]]; then
+    ARGS+=("--force")
+fi
 
 # Find CLI JAR (shaded first, then regular, excluding sources/javadoc/original)
 find_jar() {

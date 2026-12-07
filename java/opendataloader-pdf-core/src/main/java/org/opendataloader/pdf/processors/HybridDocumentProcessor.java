@@ -562,7 +562,8 @@ public class HybridDocumentProcessor {
             }
         }
 
-        // Apply cluster table processing if enabled
+        // Rule-framed tables (border-based, always on), then cluster tables if enabled
+        new RuledTableProcessor().processTables(workingContents);
         if (config.isClusterTableMethod()) {
             new ClusterTableProcessor().processTables(workingContents);
         }
