@@ -389,4 +389,25 @@ public class MarginAnnotationProcessorTest {
         assertThat(extraction.remaining).containsExactly(leftColumn, rightColumn);
         assertThat(extraction.annotations).isEmpty();
     }
+
+    /**
+     * A two-column paper where the left column holds more paragraphs than the right, so
+     * the median body edges are those of the left column. A section heading at the top
+     * of the right column sits to the right of those edges, but body text of its own
+     * column runs underneath it, so it is not in any margin.
+     */
+    @Test
+    public void headingOfSecondColumnIsNotAMarginAnnotation() {
+        SemanticParagraph left1 = paragraphAt("Left column paragraph one of the paper body text.", 70, 600, 291, 700);
+        SemanticParagraph left2 = paragraphAt("Left column paragraph two of the paper body text.", 70, 450, 291, 590);
+        SemanticParagraph left3 = paragraphAt("Left column paragraph three of the paper body text.", 70, 300, 291, 440);
+        SemanticParagraph heading = paragraphAt("5 Conclusion", 306, 710, 380, 722);
+        SemanticParagraph right1 = paragraphAt("Right column paragraph of the paper body text.", 306, 600, 526, 700);
+        List<IObject> contents = new ArrayList<>(List.of(left1, left2, left3, heading, right1));
+
+        MarginAnnotationProcessor.Extraction extraction = MarginAnnotationProcessor.extractMarginAnnotations(contents);
+
+        assertThat(extraction.annotations).isEmpty();
+        assertThat(extraction.remaining).containsExactly(left1, left2, left3, heading, right1);
+    }
 }

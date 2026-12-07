@@ -114,9 +114,13 @@ public class ModeWeightStatistics {
 
         double mode = getDominantScore();
 
+        // Every score above the body counts. scoreMax no longer caps the list: a title
+        // set above it (a 33pt chapter heading) is the most heading-like size there is,
+        // not one to ignore. scoreMin only applies when the body itself reaches it; on a
+        // page of 7pt body text a 9.5pt heading is still set apart from the body.
         higherScores = sorted.stream()
             .map(Map.Entry::getKey)
-            .filter(s -> s > mode && s >= scoreMin && s <= scoreMax)
+            .filter(s -> s > mode && (s >= scoreMin || mode < scoreMin))
             .sorted()
             .collect(Collectors.toList());
 

@@ -176,4 +176,38 @@ public class HeadingProcessorTest {
 
         assertThat(HeadingProcessor.isBodyText(candidate, statistics)).isFalse();
     }
+
+    private static TextNodeStatistics bodyOfSize(double fontSize) {
+        TextNodeStatistics statistics = new TextNodeStatistics();
+        for (int i = 0; i < 10; i++) {
+            statistics.addTextNode(textNodeOfSize("body text line", fontSize));
+        }
+        return statistics;
+    }
+
+    /** A 33pt section title over 10.5pt body text is display type. */
+    @Test
+    public void isDisplaySizeAcceptsATitleFarLargerThanTheBody() {
+        TextNodeStatistics statistics = bodyOfSize(10.5);
+
+        assertThat(HeadingProcessor.isDisplaySize(textNodeOfSize("Regulatory cholesterol", 33.0), statistics)).isTrue();
+        assertThat(HeadingProcessor.isDisplaySize(textNodeOfSize("Slightly larger", 12.0), statistics)).isFalse();
+    }
+
+    /** A big statistic or page number has no words to be a heading. */
+    @Test
+    public void isDisplaySizeRejectsBareNumbers() {
+        TextNodeStatistics statistics = bodyOfSize(10.5);
+
+        assertThat(HeadingProcessor.isDisplaySize(textNodeOfSize("81%", 33.0), statistics)).isFalse();
+    }
+
+    /** Without enough samples the body size is unknown, so nothing is display type. */
+    @Test
+    public void isDisplaySizeNeedsAReliableBodySize() {
+        TextNodeStatistics statistics = new TextNodeStatistics();
+        statistics.addTextNode(textNodeOfSize("footnote", 8.0));
+
+        assertThat(HeadingProcessor.isDisplaySize(textNodeOfSize("Big words", 33.0), statistics)).isFalse();
+    }
 }

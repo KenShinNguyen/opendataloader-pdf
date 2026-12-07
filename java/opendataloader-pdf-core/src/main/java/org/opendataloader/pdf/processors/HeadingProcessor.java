@@ -62,6 +62,10 @@ public class HeadingProcessor {
      */
     private static final long MIN_RELIABLE_FONT_SIZE_SAMPLES = 5;
 
+    /** How many times the body size a node must be to count as display type. */
+    private static final double DISPLAY_FONT_SIZE_RATIO = 1.5;
+    private static final long MIN_DISPLAY_LETTERS = 2;
+
     /**
      * Processes content to identify and mark headings.
      *
@@ -95,7 +99,8 @@ public class HeadingProcessor {
             if (BulletedParagraphUtils.isBulletedParagraph(textNode)) {
                 probability += BULLETED_HEADING_PROBABILITY;
             }
-            if (probability > HEADING_PROBABILITY && textNode.getSemanticType() != SemanticType.LIST
+            if ((probability > HEADING_PROBABILITY || isDisplaySize(textNode, textNodeStatistics))
+                && textNode.getSemanticType() != SemanticType.LIST
                 && !isBodyText(textNode, textNodeStatistics) && !isDropCap(textNode, nextNode)) {
                 textNode.setSemanticType(SemanticType.HEADING);
             }
@@ -110,6 +115,24 @@ public class HeadingProcessor {
             }
         }
         setHeadings(contents);
+    }
+
+    /**
+     * Whether a node is set so much larger than the body that it reads as a title
+     * whatever the neighbourhood score says - the score leans on spacing to the nodes
+     * around it, which on a poster-like page says little. Bare numbers (big statistics,
+     * page numbers) carry no words and are left to the score.
+     */
+    static boolean isDisplaySize(SemanticTextNode textNode, TextNodeStatistics statistics) {
+        if (statistics.getFontSizeSampleCount() < MIN_RELIABLE_FONT_SIZE_SAMPLES) {
+            return false;
+        }
+        double dominantFontSize = statistics.getDominantFontSize();
+        if (dominantFontSize <= 0.0 || textNode.getFontSize() < DISPLAY_FONT_SIZE_RATIO * dominantFontSize) {
+            return false;
+        }
+        String value = textNode.getValue();
+        return value != null && value.codePoints().filter(Character::isLetter).count() >= MIN_DISPLAY_LETTERS;
     }
 
     /**
