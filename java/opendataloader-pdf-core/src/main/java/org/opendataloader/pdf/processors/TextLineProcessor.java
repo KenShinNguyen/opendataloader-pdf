@@ -96,13 +96,119 @@ public class TextLineProcessor {
         return newContents;
     }
 
+    /** Share of a line's gaps that must match the tracking gap to call it letter-spaced. */
+    private static final double MIN_TRACKED_GAP_SHARE = 0.8;
+    private static final double TRACKED_GAP_TOLERANCE = 0.1;
+    private static final int MIN_TRACKED_GAPS = 4;
+    /** Fewest single letters in a row read as one word set letter by letter. */
+    private static final int MIN_LETTER_RUN = 3;
+    private static final int MIN_TRACKED_LETTER_RUN = 2;
+    private static final int MIN_SINGLE_LETTERS_IN_LINE = 6;
+    private static final double MIN_SINGLE_LETTER_SHARE = 0.6;
+
+    /**
+     * The gap threshold for a letter-spaced line, such as a poster heading set as
+     * "H O W  C A N" with every letter its own chunk. When the line's word breaks are
+     * already marked by real space characters and the other gaps are all one size,
+     * that size is the tracking between letters, not a word break: the threshold is
+     * raised above it. Otherwise the given threshold is kept.
+     */
+    static double letterSpacingThreshold(List<TextChunk> textChunks, double threshold,
+                                         Set<TextChunk> chunksAfterWhitespace) {
+        List<Double> gaps = new ArrayList<>();
+        boolean hasMarkedWordBreak = false;
+        for (int i = 1; i < textChunks.size(); i++) {
+            TextChunk chunk = textChunks.get(i);
+            if (chunksAfterWhitespace.contains(chunk)) {
+                hasMarkedWordBreak = true;
+            } else {
+                gaps.add(chunk.getTextStart() - textChunks.get(i - 1).getTextEnd());
+            }
+        }
+        if (!hasMarkedWordBreak || gaps.size() < MIN_TRACKED_GAPS) {
+            return threshold;
+        }
+        List<Double> sorted = new ArrayList<>(gaps);
+        Collections.sort(sorted);
+        double tracking = sorted.get(sorted.size() / 2);
+        if (tracking <= threshold) {
+            return threshold;
+        }
+        double tolerance = Math.max(TRACKED_GAP_TOLERANCE * tracking, 0.3);
+        long matching = gaps.stream().filter(gap -> Math.abs(gap - tracking) <= tolerance).count();
+        if (matching < MIN_TRACKED_GAP_SHARE * gaps.size()) {
+            return threshold;
+        }
+        return tracking + tolerance;
+    }
+
+    /**
+     * Joins runs of single-letter chunks with no word break between them ("Y" "O" "U")
+     * into one chunk. Output reads every chunk boundary as a word break, which is right
+     * for word chunks but turns a word set letter by letter into "Y O U". A run must be
+     * at least {@code minRun} letters long and of one style, so a lone digit after a
+     * word ("Line" "9") or a styled letter keeps its boundary.
+     */
+    static List<TextChunk> joinLetterRuns(List<TextChunk> chunks, int minRun) {
+        List<TextChunk> result = new ArrayList<>();
+        int index = 0;
+        while (index < chunks.size()) {
+            int end = index + 1;
+            if (isSingleLetter(chunks.get(index))) {
+                while (end < chunks.size() && isSingleLetter(chunks.get(end))
+                    && TextChunkUtils.areTextChunksHaveSameStyle(chunks.get(end - 1), chunks.get(end))
+                    && TextChunkUtils.areTextChunksHaveSameBaseLine(chunks.get(end - 1), chunks.get(end))) {
+                    end++;
+                }
+            }
+            if (end - index >= minRun) {
+                TextChunk joined = chunks.get(index);
+                for (int k = index + 1; k < end; k++) {
+                    joined = TextChunkUtils.unionTextChunks(joined, chunks.get(k));
+                }
+                result.add(joined);
+            } else {
+                result.addAll(chunks.subList(index, end));
+            }
+            index = end;
+        }
+        return result;
+    }
+
+    /** Whether the line is set letter by letter: most of its chunks are single letters. */
+    private static boolean isMostlySingleLetters(List<TextChunk> chunks) {
+        int letters = 0;
+        int words = 0;
+        for (TextChunk chunk : chunks) {
+            if (chunk.isWhiteSpaceChunk()) {
+                continue;
+            }
+            words++;
+            if (isSingleLetter(chunk)) {
+                letters++;
+            }
+        }
+        return letters >= MIN_SINGLE_LETTERS_IN_LINE && letters >= MIN_SINGLE_LETTER_SHARE * words;
+    }
+
+    private static boolean isSingleLetter(TextChunk chunk) {
+        String value = chunk.getValue();
+        return chunk.getSymbolEnds() != null && !value.isEmpty()
+            && value.codePointCount(0, value.length()) == 1
+            && !Character.isWhitespace(value.codePointAt(0));
+    }
+
     private static TextLine getTextLineWithSpaces(TextLine textLine, double threshold,
                                                    Set<TextChunk> chunksAfterWhitespace) {
         List<TextChunk> textChunks = textLine.getTextChunks();
+        double baseThreshold = threshold;
+        threshold = letterSpacingThreshold(textChunks, threshold, chunksAfterWhitespace);
+        int minLetterRun = threshold > baseThreshold || isMostlySingleLetters(textChunks)
+            ? MIN_TRACKED_LETTER_RUN : MIN_LETTER_RUN;
         TextChunk currentTextChunk = textChunks.get(0);
         double previousEnd = currentTextChunk.getTextEnd();
-        TextLine newLine = new TextLine();
-        newLine.add(currentTextChunk);
+        List<TextChunk> lineChunks = new ArrayList<>();
+        lineChunks.add(currentTextChunk);
         for (int i = 1; i < textChunks.size(); i++) {
             currentTextChunk = textChunks.get(i);
             double currentStart = currentTextChunk.getTextStart();
@@ -115,12 +221,17 @@ public class TextLineProcessor {
                 spaceChunk.setTextStart(previousEnd);
                 spaceChunk.setTextEnd(currentStart);
                 spaceChunk.adjustSymbolEndsToBoundingBox(null);
-                newLine.add(spaceChunk);
+                lineChunks.add(spaceChunk);
+                lineChunks.add(currentTextChunk);
+            } else {
+                lineChunks.add(currentTextChunk);
             }
             previousEnd = currentTextChunk.getTextEnd();
-            newLine.add(currentTextChunk);
         }
-
+        TextLine newLine = new TextLine();
+        for (TextChunk chunk : joinLetterRuns(lineChunks, minLetterRun)) {
+            newLine.add(chunk);
+        }
         return newLine;
     }
 

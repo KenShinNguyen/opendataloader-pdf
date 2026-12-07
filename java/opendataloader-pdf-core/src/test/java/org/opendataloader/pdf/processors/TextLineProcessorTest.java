@@ -151,4 +151,88 @@ public class TextLineProcessorTest {
             "There should be a space between chunks when there is a physical gap");
     }
 
+
+    /** The line as output renders it: every chunk boundary without a space becomes one. */
+    private static String plainText(IObject line) {
+        return org.opendataloader.pdf.utils.GeneratorUtils.getTextFromLines(
+            java.util.List.of((TextLine) line), org.opendataloader.pdf.utils.OutputType.TXT);
+    }
+
+    private static void addLetters(List<IObject> contents, String letters, double start, double width,
+                                   double gap, double fontSize) {
+        double x = start;
+        for (char letter : letters.toCharArray()) {
+            // a space is a real space character, as letter-spaced poster text carries between words
+            TextChunk chunk = new TextChunk(new BoundingBox(0, x, 300.0, x + width, 300.0 + fontSize),
+                String.valueOf(letter), fontSize, 300.0);
+            chunk.adjustSymbolEndsToBoundingBox(null);
+            contents.add(chunk);
+            x += width + gap;
+        }
+    }
+
+    /**
+     * A poster heading set letter by letter with wide tracking ("H O W  C A N"): the
+     * PDF marks word breaks with real spaces, and the even gaps between letters are
+     * tracking, not word breaks.
+     */
+    @Test
+    public void testLetterSpacedWordsKeepOnlyRealWordBreaks() {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        List<IObject> contents = new ArrayList<>();
+        // 25pt letters 4.7pt apart: above the 0.17em gap threshold (4.25)
+        addLetters(contents, "HOW CAN", 50.0, 18.0, 4.7, 25.0);
+
+        contents = TextLineProcessor.processTextLines(contents);
+
+        Assertions.assertEquals(1, contents.size());
+        Assertions.assertEquals("HOW CAN", plainText(contents.get(0)));
+    }
+
+    /** Letters set as separate chunks with a small gap form one word. */
+    @Test
+    public void testLetterChunksWithoutGapJoinIntoOneWord() {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        List<IObject> contents = new ArrayList<>();
+        addLetters(contents, "YOU", 50.0, 6.0, 1.0, 10.0);
+
+        contents = TextLineProcessor.processTextLines(contents);
+
+        Assertions.assertEquals("YOU", plainText(contents.get(0)));
+    }
+
+    /** Without real spaces to mark word breaks, wide gaps still separate words. */
+    @Test
+    public void testWideGapsStillSeparateWordsWithoutMarkedBreaks() {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        List<IObject> contents = new ArrayList<>();
+        contents.add(new TextChunk(new BoundingBox(0, 50.0, 300.0, 80.0, 310.0), "Name", 10, 300.0));
+        contents.add(new TextChunk(new BoundingBox(0, 90.0, 300.0, 120.0, 310.0), "Date", 10, 300.0));
+        contents.add(new TextChunk(new BoundingBox(0, 130.0, 300.0, 160.0, 310.0), "Place", 10, 300.0));
+
+        contents = TextLineProcessor.processTextLines(contents);
+
+        Assertions.assertEquals("Name Date Place", plainText(contents.get(0)));
+    }
+
+    /** A lone digit after a word keeps its word break even with no gap between them. */
+    @Test
+    public void testLoneDigitAfterWordIsNotJoined() {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        List<IObject> contents = new ArrayList<>();
+        TextChunk word = new TextChunk(new BoundingBox(0, 50.0, 300.0, 70.0, 310.0), "Line", 10, 300.0);
+        word.adjustSymbolEndsToBoundingBox(null);
+        TextChunk digit = new TextChunk(new BoundingBox(0, 71.0, 300.0, 76.0, 310.0), "9", 10, 300.0);
+        digit.adjustSymbolEndsToBoundingBox(null);
+        contents.add(word);
+        contents.add(digit);
+
+        contents = TextLineProcessor.processTextLines(contents);
+
+        Assertions.assertEquals("Line 9", plainText(contents.get(0)));
+    }
 }
