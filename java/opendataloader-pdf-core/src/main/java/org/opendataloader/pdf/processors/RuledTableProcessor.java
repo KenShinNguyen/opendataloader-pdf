@@ -392,6 +392,8 @@ public class RuledTableProcessor extends AbstractTableProcessor {
         }
         rowEdges[rowCount] = bottom.y;
 
+        List<double[]> partialRules = partialRules(contents, top.y, bottom.y, left, right);
+
         Integer pageNumber = top.pageNumber;
         TableBorder table = new TableBorder(rowCount, columnCount);
         table.setBoundingBox(new BoundingBox(pageNumber, left, bottom.y, right, top.y));
@@ -400,6 +402,9 @@ public class RuledTableProcessor extends AbstractTableProcessor {
             row.setBoundingBox(new BoundingBox(pageNumber, left, rowEdges[rowNumber + 1], right, rowEdges[rowNumber]));
             table.getRows()[rowNumber] = row;
             int[] spanEnd = columnSpans(lines.get(rowNumber), columnEdges);
+            double belowY = rowNumber + 1 < rowCount ? lines.get(rowNumber + 1).top : bottom.y;
+            groupHeaderSpans(lines.get(rowNumber), lines.get(rowNumber).bottom, belowY, partialRules,
+                columnEdges, spanEnd);
             for (int columnNumber = 0; columnNumber < columnCount; ) {
                 int lastColumn = spanEnd[columnNumber];
                 TableBorderCell cell = new TableBorderCell(rowNumber, columnNumber, 1,
@@ -415,6 +420,73 @@ public class RuledTableProcessor extends AbstractTableProcessor {
         }
         table.calculateCoordinatesUsingBoundingBoxesOfRowsAndColumns();
         return table;
+    }
+
+    /**
+     * Rule pieces inside the table that are shorter than it: the "cmidrules" a booktabs
+     * table draws under a header that groups several columns.
+     *
+     * @return pieces as {left, right, y}
+     */
+    private static List<double[]> partialRules(List<IObject> contents, double topY, double bottomY,
+                                               double left, double right) {
+        List<double[]> pieces = new ArrayList<>();
+        for (IObject content : contents) {
+            if (content instanceof LineChunk) {
+                LineChunk line = (LineChunk) content;
+                double y = (line.getStartY() + line.getEndY()) / 2;
+                double pieceLeft = Math.min(line.getStartX(), line.getEndX());
+                double pieceRight = Math.max(line.getStartX(), line.getEndX());
+                if (line.isHorizontalLine() && line.getWidth() <= MAX_RULE_THICKNESS
+                    && y < topY - SAME_Y_EPSILON && y > bottomY + SAME_Y_EPSILON
+                    && pieceLeft >= left - FRAME_END_EPSILON && pieceRight <= right + FRAME_END_EPSILON
+                    && pieceRight - pieceLeft < right - left - 2 * FRAME_END_EPSILON) {
+                    pieces.add(new double[]{pieceLeft, pieceRight, y});
+                }
+            }
+        }
+        return pieces;
+    }
+
+    /**
+     * Widens the spans of a header row whose cell is underlined by a cmidrule: the rule
+     * marks the columns the header groups ("Instruction" over three dataset columns),
+     * even when the header text is centred within a single one of them.
+     */
+    private static void groupHeaderSpans(Line line, double lineBottom, double belowY, List<double[]> partialRules,
+                                         double[] columnEdges, int[] spanEnd) {
+        int columnCount = columnEdges.length - 1;
+        for (double[] rule : partialRules) {
+            if (rule[2] >= lineBottom || rule[2] <= belowY) {
+                continue;
+            }
+            int first = -1;
+            int last = -1;
+            for (int column = 0; column < columnCount; column++) {
+                double center = (columnEdges[column] + columnEdges[column + 1]) / 2;
+                if (center >= rule[0] - 2 && center <= rule[1] + 2) {
+                    if (first < 0) {
+                        first = column;
+                    }
+                    last = column;
+                }
+            }
+            if (first < 0 || last == first) {
+                continue;
+            }
+            int segmentsOver = 0;
+            for (double[] segment : line.segments) {
+                if (segment[1] > columnEdges[first] && segment[0] < columnEdges[last + 1]) {
+                    segmentsOver++;
+                }
+            }
+            if (segmentsOver != 1) {
+                continue;
+            }
+            for (int column = first; column < last; column++) {
+                spanEnd[column] = Math.max(spanEnd[column], last);
+            }
+        }
     }
 
     /**

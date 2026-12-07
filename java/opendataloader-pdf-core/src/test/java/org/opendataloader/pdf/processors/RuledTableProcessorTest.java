@@ -245,4 +245,37 @@ class RuledTableProcessorTest {
 
         assertTrue(RuledTableProcessor.detectTables(contents).isEmpty());
     }
+
+    /** A booktabs group header centred in one column, its group marked by a cmidrule. */
+    private static List<IObject> groupHeader(boolean withCmidrule) {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(rule(720));
+        row(contents, 705, "Name", "Group", null);
+        if (withCmidrule) {
+            contents.add(new LineChunk(0, 215, 699, 395, 699, 0.5));
+        }
+        row(contents, 685, "Model", "Score", "Size");
+        row(contents, 660, "Alpha", "52K", "7B");
+        row(contents, 645, "Beta", "100K", "13B");
+        contents.add(rule(635));
+        return contents;
+    }
+
+    @Test
+    void cmidruleWidensGroupHeaderSpan() {
+        TableBorder table = RuledTableProcessor.detectTables(groupHeader(true)).get(0);
+
+        assertEquals(3, table.getNumberOfColumns());
+        TableBorderCell header = table.getCell(0, 1);
+        assertEquals(2, header.getColSpan());
+        assertTrue(table.getCell(0, 2) == header, "the spanned position holds the same cell");
+        assertEquals(1, table.getCell(0, 0).getColSpan());
+    }
+
+    @Test
+    void groupHeaderWithoutCmidruleKeepsOneColumn() {
+        TableBorder table = RuledTableProcessor.detectTables(groupHeader(false)).get(0);
+
+        assertEquals(1, table.getCell(0, 1).getColSpan());
+    }
 }
