@@ -179,6 +179,7 @@ jobs:
           jar = [j for j in glob.glob("jar-artifact/*.jar")
                  if not os.path.basename(j).startswith("original-")][0]
           pkg = pathlib.Path("python/opendataloader-pdf/src")
+          (pkg / "opendataloader_pdf/jar").mkdir(exist_ok=True)  # gitignored, made by the build
           shutil.copy(jar, pkg / "opendataloader_pdf/jar/opendataloader-pdf-cli.jar")
           # Letters outside windows-1252: "Ke hoach dao tao" with diacritics.
           work = pathlib.Path(os.environ["RUNNER_TEMP"]) / "T\u00e0i li\u1ec7u"
