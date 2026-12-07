@@ -58,8 +58,9 @@ public class HeaderFooterProcessor {
         for (List<IObject> content : sortedContents) {
             filteredSortedContents.add(content.stream().filter(c -> !(c instanceof LineChunk) && !(c instanceof LineArtChunk)).collect(Collectors.toList()));
         }
-        List<SemanticHeaderOrFooter> footers = getHeadersOrFooters(filteredSortedContents, false);
-        List<SemanticHeaderOrFooter> headers = getHeadersOrFooters(filteredSortedContents, true);
+        double bodyFontSize = getBodyFontSize(filteredSortedContents);
+        List<SemanticHeaderOrFooter> footers = getHeadersOrFooters(filteredSortedContents, false, bodyFontSize);
+        List<SemanticHeaderOrFooter> headers = getHeadersOrFooters(filteredSortedContents, true, bodyFontSize);
         for (int pageNumber = 0; pageNumber < contents.size(); pageNumber++) {
             contents.set(pageNumber, updatePageContents(contents.get(pageNumber), headers.get(pageNumber), footers.get(pageNumber)));
         }
@@ -114,9 +115,11 @@ public class HeaderFooterProcessor {
         return set;
     }
 
-    private static List<SemanticHeaderOrFooter> getHeadersOrFooters(List<List<IObject>> sortedContents, boolean isHeaderDetection) {
+    private static List<SemanticHeaderOrFooter> getHeadersOrFooters(List<List<IObject>> sortedContents,
+                                                                    boolean isHeaderDetection, double bodyFontSize) {
         List<SemanticHeaderOrFooter> headersOrFooters = new ArrayList<>(sortedContents.size());
-        List<Integer> numberOfHeaderOrFooterContentsForEachPage = getNumberOfHeaderOrFooterContentsForEachPage(sortedContents, isHeaderDetection);
+        List<Integer> numberOfHeaderOrFooterContentsForEachPage =
+                getNumberOfHeaderOrFooterContentsForEachPage(sortedContents, isHeaderDetection, bodyFontSize);
         for (int pageNumber = 0; pageNumber < sortedContents.size(); pageNumber++) {
             Integer currentIndex = numberOfHeaderOrFooterContentsForEachPage.get(pageNumber);
             if (currentIndex == 0) {
@@ -155,7 +158,9 @@ public class HeaderFooterProcessor {
      */
     private static final double MAX_HEADER_FOOTER_GAP = 30.0;
 
-    private static List<Integer> getNumberOfHeaderOrFooterContentsForEachPage(List<List<IObject>> sortedContents, boolean isHeaderDetection) {
+    private static List<Integer> getNumberOfHeaderOrFooterContentsForEachPage(List<List<IObject>> sortedContents,
+                                                                              boolean isHeaderDetection,
+                                                                              double bodyFontSize) {
         List<Integer> numberOfHeaderOrFooterContentsForEachPage = new ArrayList<>(sortedContents.size());
         for (int pageNumber = 0; pageNumber < sortedContents.size(); pageNumber++) {
             numberOfHeaderOrFooterContentsForEachPage.add(0);
@@ -182,7 +187,7 @@ public class HeaderFooterProcessor {
                     contents.add(null);
                 }
             }
-            Set<Integer> newIndexes = getIndexesOfHeaderOrFootersContents(contents);
+            Set<Integer> newIndexes = getIndexesOfHeaderOrFootersContents(contents, bodyFontSize);
             if (newIndexes.isEmpty()) {
                 break;
             }
@@ -210,13 +215,13 @@ public class HeaderFooterProcessor {
         return gap <= MAX_HEADER_FOOTER_GAP;
     }
 
-    private static Set<Integer> getIndexesOfHeaderOrFootersContents(List<IObject> contents) {
+    private static Set<Integer> getIndexesOfHeaderOrFootersContents(List<IObject> contents, double bodyFontSize) {
         Set<Integer> result = new HashSet<>(contents.size());
         for (int pageNumber = 0; pageNumber < contents.size() - 1; pageNumber++) {
             IObject currentObject = contents.get(pageNumber);
             IObject nextObject = contents.get(pageNumber + 1);
             if (currentObject != null && nextObject != null) {
-                if (arePossibleHeadersOrFooters(currentObject, nextObject, 1)) {
+                if (arePossibleHeadersOrFooters(currentObject, nextObject, 1, bodyFontSize)) {
                     result.add(pageNumber);
                     result.add(pageNumber + 1);
                 }
@@ -227,7 +232,7 @@ public class HeaderFooterProcessor {
             IObject currentObject = contents.get(pageNumber);
             IObject nextObject = contents.get(pageNumber + 2);
             if (currentObject != null && nextObject != null) {
-                if (arePossibleHeadersOrFooters(currentObject, nextObject, 2)) {
+                if (arePossibleHeadersOrFooters(currentObject, nextObject, 2, bodyFontSize)) {
                     result.add(pageNumber);
                     result.add(pageNumber + 2);
                 }
@@ -273,7 +278,8 @@ public class HeaderFooterProcessor {
         return result;
     }
 
-    private static boolean arePossibleHeadersOrFooters(IObject object1, IObject object2, int increment) {
+    private static boolean arePossibleHeadersOrFooters(IObject object1, IObject object2, int increment,
+                                                       double bodyFontSize) {
         if (object1 instanceof SemanticTextNode && object2 instanceof SemanticTextNode) {
             SemanticTextNode textNode1 = (SemanticTextNode) object1;
             SemanticTextNode textNode2 = (SemanticTextNode) object2;
@@ -285,6 +291,15 @@ public class HeaderFooterProcessor {
             }
             if (Objects.equals(textNode1.getValue(), textNode2.getValue())) {
                 return true;
+            }
+            // From here on the two texts differ and can only match as a
+            // running number (a page number). Numbered headings and body text
+            // that start each page — "Question 1"/"Question 2", "Step 3: ...",
+            // "Chapter 4", "5. The committee..." — follow that pattern too,
+            // and absorbing them as headers drops them from every output.
+            if (!isPlausibleNumberedHeaderOrFooter(textNode1, bodyFontSize)
+                    || !isPlausibleNumberedHeaderOrFooter(textNode2, bodyFontSize)) {
+                return false;
             }
             List<SemanticTextNode> textNodes = new ArrayList<>(2);
             textNodes.add(textNode1);
@@ -299,7 +314,7 @@ public class HeaderFooterProcessor {
             textNode1.add(line1);
             SemanticTextNode textNode2 = new SemanticTextNode();
             textNode2.add(line2);
-            return arePossibleHeadersOrFooters(textNode1, textNode2, increment);
+            return arePossibleHeadersOrFooters(textNode1, textNode2, increment, bodyFontSize);
         } else {
             if (BoundingBox.areSameBoundingBoxesExcludingPages(object1.getBoundingBox(), object2.getBoundingBox())) {
                 return true;
@@ -307,6 +322,70 @@ public class HeaderFooterProcessor {
         }
         return false;
     }
+
+    /**
+     * A running header or footer is set no larger than the body text, and it
+     * is a label rather than a sentence. Lines larger than the body are
+     * headings; a line of several words ending in a full stop is body text
+     * (a numbered paragraph or footnote). Neither is accepted on a page-number-style match.
+     */
+    private static boolean isPlausibleNumberedHeaderOrFooter(SemanticTextNode textNode, double bodyFontSize) {
+        if (bodyFontSize > 0 && textNode.getFontSize() > bodyFontSize * MAX_HEADER_FOOTER_FONT_SIZE_RATIO) {
+            return false;
+        }
+        return !looksLikeSentence(textNode.getValue());
+    }
+
+    static boolean looksLikeSentence(String text) {
+        if (text == null) {
+            return false;
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        // Only a full stop: running heads that repeat a chapter title are
+        // often questions ("222 What role does culture play?").
+        if (trimmed.charAt(trimmed.length() - 1) != '.') {
+            return false;
+        }
+        return trimmed.split("\\s+").length >= MIN_SENTENCE_WORDS;
+    }
+
+    /**
+     * Font size of the document's body text: the size covering the most
+     * characters, which is robust to a few large headings or small footnotes.
+     *
+     * @return the body font size, or 0 when the document has no text lines
+     */
+    static double getBodyFontSize(List<List<IObject>> contents) {
+        Map<Double, Integer> charactersBySize = new HashMap<>();
+        for (List<IObject> pageContents : contents) {
+            for (IObject content : pageContents) {
+                if (content instanceof TextLine) {
+                    TextLine line = (TextLine) content;
+                    double size = Math.round(line.getFontSize() * 2) / 2.0;
+                    charactersBySize.merge(size, line.getValue().length(), Integer::sum);
+                }
+            }
+        }
+        return charactersBySize.entrySet().stream()
+                .max(Map.Entry.<Double, Integer>comparingByValue().thenComparing(Map.Entry.comparingByKey()))
+                .map(Map.Entry::getKey)
+                .orElse(0.0);
+    }
+
+    /**
+     * Headers and footers set larger than this multiple of the body font size
+     * are treated as headings when they only match by a running number.
+     */
+    private static final double MAX_HEADER_FOOTER_FONT_SIZE_RATIO = 1.15;
+
+    /**
+     * Minimum word count for a line ending in sentence punctuation to be
+     * read as body text rather than a running-header label.
+     */
+    private static final int MIN_SENTENCE_WORDS = 6;
 
     private static Set<ListInterval> getHeadersOrFootersIntervals(List<SemanticTextNode> textNodes, int increment) {
         List<ListItemTextInfo> textChildrenInfo = new ArrayList<>(textNodes.size());

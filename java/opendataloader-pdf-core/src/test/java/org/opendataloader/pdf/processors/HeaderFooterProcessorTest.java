@@ -198,4 +198,76 @@ public class HeaderFooterProcessorTest {
                 "Page " + page + ": footer should contain both close footer lines (gap=11pt < 30pt)");
         }
     }
+
+    /**
+     * Builds pages of height 800 with one top line (varying per page) above
+     * several body lines at 10pt, then runs header/footer detection.
+     */
+    private List<List<IObject>> pagesWithTopLine(String pattern, double topFontSize) {
+        initContainers();
+        // Detected headers are run through paragraph processing, which needs it.
+        StaticContainers.setKeepLineBreaks(false);
+        List<List<IObject>> contents = new ArrayList<>();
+        for (int page = 0; page < 4; page++) {
+            List<IObject> pageContents = new ArrayList<>();
+            pageContents.add(new TextLine(new TextChunk(new BoundingBox(page, 72.0, 750.0, 400.0, 750.0 + topFontSize),
+                String.format(pattern, page + 1), topFontSize, 750.0)));
+            for (int line = 0; line < 6; line++) {
+                double y = 720.0 - line * 14;
+                pageContents.add(new TextLine(new TextChunk(new BoundingBox(page, 72.0, y, 500.0, y + 10),
+                    "Body text " + (char) ('a' + page) + line + " with enough words to dominate the page",
+                    10, y)));
+            }
+            contents.add(pageContents);
+        }
+        HeaderFooterProcessor.processHeadersAndFooters(contents, false);
+        return contents;
+    }
+
+    private static boolean hasHeader(List<List<IObject>> contents) {
+        for (List<IObject> page : contents) {
+            for (IObject object : page) {
+                if (object instanceof SemanticHeaderOrFooter
+                        && ((SemanticHeaderOrFooter) object).getSemanticType() == SemanticType.HEADER) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    @Test
+    public void testNumberedHeadingLargerThanBodyIsNotHeader() {
+        Assertions.assertFalse(hasHeader(pagesWithTopLine("Question %d", 14)),
+            "'Question 1', 'Question 2'... set above body size are headings, not running headers");
+        Assertions.assertFalse(hasHeader(pagesWithTopLine("Chapter %d", 24)));
+        Assertions.assertFalse(hasHeader(pagesWithTopLine("Step %d: Configure the server", 20)));
+    }
+
+    @Test
+    public void testNumberedSentenceIsNotHeader() {
+        Assertions.assertFalse(hasHeader(pagesWithTopLine(
+            "%d. The committee reviewed the budget for the next fiscal year.", 10)));
+    }
+
+    @Test
+    public void testPageNumberRunningHeaderIsStillDetected() {
+        Assertions.assertTrue(hasHeader(pagesWithTopLine("Annual Report 2024 - Page %d", 9)));
+        Assertions.assertTrue(hasHeader(pagesWithTopLine("%d What role does culture play?", 9)),
+            "a running head repeating a question-style chapter title is still a header");
+    }
+
+    @Test
+    public void testIdenticalLargeTextIsStillHeader() {
+        // A letterhead repeated verbatim on every page is a header whatever its size.
+        Assertions.assertTrue(hasHeader(pagesWithTopLine("ACME CORPORATION", 18)));
+    }
+
+    @Test
+    public void testLooksLikeSentence() {
+        Assertions.assertTrue(HeaderFooterProcessor.looksLikeSentence("12. The committee reviewed the budget today."));
+        Assertions.assertFalse(HeaderFooterProcessor.looksLikeSentence("Annual Report 2024 - Page 3"));
+        Assertions.assertFalse(HeaderFooterProcessor.looksLikeSentence("Page 3."));
+        Assertions.assertFalse(HeaderFooterProcessor.looksLikeSentence("222 What role does culture play?"));
+    }
 }
