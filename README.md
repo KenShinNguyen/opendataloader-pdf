@@ -538,6 +538,10 @@ Yes, via hybrid mode. Install with `pip install "opendataloader-pdf[hybrid]"`, s
 
 Yes. For digital PDFs, text extraction works out of the box. For scanned PDFs, use hybrid mode with `--force-ocr --ocr-lang "ko,en"` (or `ja`, `ch_sim`, `ch_tra`). Coming soon: [Hancom Data Loader](https://sdk.hancom.com/en/services/1?utm_source=github&utm_medium=readme&utm_campaign=opendataloader-pdf) integration — enterprise-grade AI document analysis with built-in production-grade OCR and customer-customized models optimized for your specific document types and workflows.
 
+### Can file and folder names contain Vietnamese, Korean or other non-ASCII characters?
+
+Yes, through the Python and Node.js packages on every OS. On Windows the `java` launcher turns every character outside the system code page into `?`, so the packages pass such paths to the JAR in a UTF-8 file instead of on the command line. When you run `java -jar` yourself on Windows, enable "Use Unicode UTF-8 for worldwide language support" in the region settings. On Linux, run under a UTF-8 locale (e.g. `LC_ALL=C.UTF-8`); the packages do this for you.
+
 ### How fast is it?
 
 Local mode processes 60+ pages per second on CPU (0.02s/page). Hybrid mode processes 2+ pages per second (0.46s/page) with significantly higher accuracy for complex documents. No GPU required. Benchmarked on Apple M4. [Full benchmark details](https://github.com/opendataloader-project/opendataloader-bench). With multi-process batch processing, throughput exceeds 100 pages per second on 8+ core machines.

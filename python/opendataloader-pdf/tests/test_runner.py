@@ -8,6 +8,8 @@ yet and is allowed to print the captured streams — but only once
 """
 
 import io
+import json
+import os
 import subprocess
 from unittest.mock import MagicMock
 
@@ -202,3 +204,67 @@ def test_run_jar_passes_java_env(monkeypatch, patched_jar):
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
     runner.run_jar(["--help"], quiet=True)
     assert seen["env"] == {"LC_ALL": "C.UTF-8"}
+
+
+def _capture_run(monkeypatch, seen):
+    """Record the command, env and args-file content of one quiet run."""
+
+    def fake_run(command, **kw):
+        seen["command"] = command
+        seen["env"] = kw.get("env")
+        args_file = (kw.get("env") or {}).get(runner._ARGS_FILE_ENV)
+        if args_file:
+            with open(args_file, encoding="utf-8") as handle:
+                seen["file_args"] = json.load(handle)
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+
+
+def test_windows_non_ascii_arguments_go_through_utf8_file(monkeypatch, patched_jar):
+    """The Windows java launcher turns characters outside the ANSI code page
+    into '?', so Vietnamese paths must reach the JAR in a UTF-8 file named
+    by an environment variable, with nothing on the command line."""
+    monkeypatch.setattr(runner.sys, "platform", "win32")
+    seen = {}
+    _capture_run(monkeypatch, seen)
+    args = ["-o", r"C:\Kết quả", "Báo cáo tài chính.pdf"]
+
+    runner.run_jar(args, quiet=True)
+
+    assert seen["file_args"] == args
+    assert seen["command"][-1].endswith(".jar")
+    assert not os.path.exists(seen["env"][runner._ARGS_FILE_ENV])
+
+
+def test_ascii_arguments_stay_on_the_command_line(monkeypatch, patched_jar):
+    monkeypatch.setattr(runner.sys, "platform", "win32")
+    seen = {}
+    _capture_run(monkeypatch, seen)
+
+    runner.run_jar(["report.pdf"], quiet=True)
+
+    assert seen["command"][-1] == "report.pdf"
+    assert "file_args" not in seen
+
+
+def test_non_ascii_arguments_stay_on_the_command_line_off_windows(monkeypatch, patched_jar):
+    monkeypatch.setattr(runner.sys, "platform", "darwin")
+    seen = {}
+    _capture_run(monkeypatch, seen)
+
+    runner.run_jar(["Báo cáo.pdf"], quiet=True)
+
+    assert seen["command"][-1] == "Báo cáo.pdf"
+    assert "file_args" not in seen
+
+
+def test_jvm_writes_utf8(monkeypatch, patched_jar):
+    """Both streams are decoded as UTF-8, so the JVM must encode them so."""
+    seen = {}
+    _capture_run(monkeypatch, seen)
+
+    runner.run_jar(["report.pdf"], quiet=True)
+
+    for option in ("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"):
+        assert option in seen["command"]

@@ -1,14 +1,31 @@
 """
 Low-level JAR runner for opendataloader-pdf.
 """
+import contextlib
 import importlib.resources as resources
+import json
 import os
 import subprocess
 import sys
-from typing import Dict, List, Optional
+import tempfile
+from typing import Dict, Iterator, List, Optional, Tuple
 
 # The consistent name of the JAR file bundled with the package
 _JAR_NAME = "opendataloader-pdf-cli.jar"
+
+# Names a UTF-8 JSON file holding the JAR's arguments; read by the JAR's
+# WrapperArguments when it is started with no command-line arguments.
+_ARGS_FILE_ENV = "OPENDATALOADER_PDF_ARGS_FILE"
+
+# Make the JVM write stdout/stderr as UTF-8 on every OS: both streams are
+# decoded as UTF-8 below, but on Windows the JVM would otherwise encode them
+# with the ANSI code page, turning Vietnamese file names in log lines into
+# '?'. file.encoding covers Java 11-17, stdout/stderr.encoding Java 18+.
+_UTF8_JVM_OPTIONS = [
+    "-Dfile.encoding=UTF-8",
+    "-Dstdout.encoding=UTF-8",
+    "-Dstderr.encoding=UTF-8",
+]
 
 
 def _is_utf8_locale_name(name: str) -> bool:
@@ -43,6 +60,103 @@ def _java_env() -> Optional[Dict[str, str]]:
     return env
 
 
+def _needs_args_file(args: List[str], platform: Optional[str] = None) -> bool:
+    """Whether the arguments must bypass the Windows command line.
+
+    The Windows ``java`` launcher decodes its command line with the ANSI code
+    page, so any character outside it (most Vietnamese letters on a Western
+    code page, all of them on an East Asian one) reaches the JVM as '?'.
+    """
+    if platform is None:
+        platform = sys.platform
+    return platform == "win32" and any(not arg.isascii() for arg in args)
+
+
+@contextlib.contextmanager
+def _jar_arguments(
+    args: List[str], env: Optional[Dict[str, str]], platform: Optional[str] = None
+) -> Iterator[Tuple[List[str], Optional[Dict[str, str]]]]:
+    """Yield the (command-line arguments, environment) to start the JAR with.
+
+    Usually that is ``args`` and ``env`` unchanged. When an argument would
+    not survive the Windows command line, the arguments go to a temporary
+    UTF-8 JSON file instead, the JAR is started with no arguments, and the
+    file is named in an environment variable: the JVM reads environment
+    variables through the wide-character API, so its path keeps every
+    character even when the temp folder is under a Vietnamese user name.
+    """
+    if not _needs_args_file(args, platform):
+        yield args, env
+        return
+    fd, path = tempfile.mkstemp(prefix="opendataloader-args-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(args, handle, ensure_ascii=False)
+        file_env = dict(env if env is not None else os.environ)
+        file_env[_ARGS_FILE_ENV] = path
+        yield [], file_env
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+
+
+def _run_command(
+    command: List[str], env: Optional[Dict[str, str]], quiet: bool
+) -> str:
+    if quiet:
+        # Quiet mode → suppress the JAR's log stream (stderr) but
+        # relay its stdout to the caller: --to-stdout content and the
+        # folder summary line arrive on stdout, and swallowing them
+        # breaks pipe consumers (`... --quiet --to-stdout | jq`).
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+        if result.stdout:
+            if hasattr(sys.stdout, "buffer"):
+                sys.stdout.buffer.write(
+                    result.stdout.encode("utf-8", errors="replace")
+                )
+                sys.stdout.buffer.flush()
+            else:
+                sys.stdout.write(result.stdout)
+        return result.stdout
+
+    # Streaming mode → live output
+    with subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+    ) as process:
+        output_lines: List[str] = []
+        for line in process.stdout:
+            if hasattr(sys.stdout, "buffer"):
+                sys.stdout.buffer.write(line.encode("utf-8", errors="replace"))
+                sys.stdout.buffer.flush()
+            else:
+                sys.stdout.write(line)
+            output_lines.append(line)
+
+        return_code = process.wait()
+        captured_output = "".join(output_lines)
+
+        if return_code:
+            raise subprocess.CalledProcessError(
+                return_code, command, output=captured_output
+            )
+        return captured_output
+
+
 def run_jar(args: List[str], quiet: bool = False) -> str:
     """Run the opendataloader-pdf JAR with the given arguments."""
     try:
@@ -53,67 +167,17 @@ def run_jar(args: List[str], quiet: bool = False) -> str:
             # steal focus) every time the JVM touches ImageIO/PDFBox
             # rendering. Safe on all OSes — the CLI never opens a UI window,
             # only manipulates BufferedImages.
-            command = [
-                "java",
-                "-Djava.awt.headless=true",
-                "-Dapple.awt.UIElement=true",
-                "-jar",
-                str(jar_path),
-                *args,
-            ]
-
-            if quiet:
-                # Quiet mode → suppress the JAR's log stream (stderr) but
-                # relay its stdout to the caller: --to-stdout content and the
-                # folder summary line arrive on stdout, and swallowing them
-                # breaks pipe consumers (`... --quiet --to-stdout | jq`).
-                result = subprocess.run(
-                    command,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    check=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    env=_java_env(),
-                )
-                if result.stdout:
-                    if hasattr(sys.stdout, "buffer"):
-                        sys.stdout.buffer.write(
-                            result.stdout.encode("utf-8", errors="replace")
-                        )
-                        sys.stdout.buffer.flush()
-                    else:
-                        sys.stdout.write(result.stdout)
-                return result.stdout
-
-            # Streaming mode → live output
-            with subprocess.Popen(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=_java_env(),
-            ) as process:
-                output_lines: List[str] = []
-                for line in process.stdout:
-                    if hasattr(sys.stdout, "buffer"):
-                        sys.stdout.buffer.write(line.encode("utf-8", errors="replace"))
-                        sys.stdout.buffer.flush()
-                    else:
-                        sys.stdout.write(line)
-                    output_lines.append(line)
-
-                return_code = process.wait()
-                captured_output = "".join(output_lines)
-
-                if return_code:
-                    raise subprocess.CalledProcessError(
-                        return_code, command, output=captured_output
-                    )
-                return captured_output
+            with _jar_arguments(args, _java_env()) as (jar_args, env):
+                command = [
+                    "java",
+                    "-Djava.awt.headless=true",
+                    "-Dapple.awt.UIElement=true",
+                    *_UTF8_JVM_OPTIONS,
+                    "-jar",
+                    str(jar_path),
+                    *jar_args,
+                ]
+                return _run_command(command, env, quiet)
 
     except FileNotFoundError:
         print(
