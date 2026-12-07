@@ -38,9 +38,9 @@ interface JarExecutionOptions {
  * @internal exported for tests
  */
 export function _javaEnv(
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-): NodeJS.ProcessEnv | undefined {
+  env: Record<string, string | undefined> = process.env,
+  platform: string = process.platform,
+): Record<string, string | undefined> | undefined {
   if (platform !== 'linux') return undefined;
   const effective = env.LC_ALL || env.LC_CTYPE || env.LANG || '';
   if (/utf-?8/i.test(effective)) return undefined;

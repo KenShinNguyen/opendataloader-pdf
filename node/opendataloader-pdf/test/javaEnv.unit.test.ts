@@ -10,7 +10,7 @@ describe('_javaEnv', () => {
     [{ LC_CTYPE: 'vi_VN.utf8' }, false],
     [{ LC_ALL: 'C.UTF-8' }, false],
   ])('on linux with %o overrides=%s', (env, expectOverride) => {
-    const result = _javaEnv(env as NodeJS.ProcessEnv, 'linux');
+    const result = _javaEnv(env as Record<string, string | undefined>, 'linux');
     if (expectOverride) {
       expect(result?.LC_ALL).toBe('C.UTF-8');
     } else {
@@ -18,7 +18,7 @@ describe('_javaEnv', () => {
     }
   });
 
-  it.each(['darwin', 'win32'] as NodeJS.Platform[])('leaves %s untouched', (platform) => {
+  it.each(['darwin', 'win32'] as string[])('leaves %s untouched', (platform) => {
     expect(_javaEnv({}, platform)).toBeUndefined();
   });
 });
