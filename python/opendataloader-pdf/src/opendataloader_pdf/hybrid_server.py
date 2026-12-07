@@ -30,6 +30,10 @@ Usage:
     # Korean OCR
     opendataloader-pdf-hybrid --ocr-lang "ko"
 
+    # Vietnamese scans: Tesseract is far more accurate than EasyOCR on
+    # Vietnamese diacritics (needs `apt install tesseract-ocr tesseract-ocr-vie`)
+    opendataloader-pdf-hybrid --ocr-engine tesseract --ocr-lang "vie,eng"
+
     # Explicitly use Apple Silicon GPU (MPS)
     opendataloader-pdf-hybrid --device mps
 
@@ -538,6 +542,99 @@ def _check_ocr_engine_available(engine_kind: str) -> tuple[bool, str]:
         "probe. Add a probe branch for this engine kind in "
         "`_check_ocr_engine_available()`."
     )
+
+
+# ISO 639-1 / EasyOCR codes people commonly pass, mapped to the Tesseract
+# traineddata names they mean. Used only to word a startup error message.
+_TESSERACT_LANG_HINTS = {
+    "en": "eng", "vi": "vie", "ko": "kor", "ja": "jpn", "zh": "chi_sim",
+    "ch_sim": "chi_sim", "ch_tra": "chi_tra", "fr": "fra", "de": "deu",
+    "es": "spa", "it": "ita", "pt": "por", "ru": "rus", "th": "tha",
+    "ar": "ara", "hi": "hin", "id": "ind", "ms": "msa", "nl": "nld",
+    "pl": "pol", "tr": "tur", "uk": "ukr", "km": "khm", "lo": "lao",
+}
+
+# docling's TesseractCliOcrOptions default when --ocr-lang is omitted.
+_TESSERACT_DEFAULT_LANGS = ["eng", "spa", "fra", "deu"]
+
+
+def _installed_tesseract_languages() -> set[str] | None:
+    """Languages `tesseract --list-langs` reports, or None if it cannot run."""
+    import subprocess
+
+    try:
+        result = subprocess.run(
+            ["tesseract", "--list-langs"],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    # Tesseract prints a 'List of available languages in "...":' header on
+    # stdout (older versions on stderr), then one name per line.
+    lines = (result.stdout or result.stderr).splitlines()
+    langs = {
+        line.strip() for line in lines
+        if line.strip() and not line.startswith("List of")
+    }
+    return langs or None
+
+
+def _check_tesseract_languages(
+    ocr_lang: list[str] | None,
+    installed: set[str] | None = None,
+) -> tuple[bool, str]:
+    """Verify the Tesseract traineddata for every OCR language is installed.
+
+    Without this, a missing language (or an EasyOCR-style code such as 'vi'
+    where Tesseract needs 'vie') only surfaces as a failure of every
+    conversion request. Returns (ok, error_message); when the installed list
+    cannot be read the check is skipped.
+    """
+    if installed is None:
+        installed = _installed_tesseract_languages()
+    if installed is None:
+        return True, ""
+    requested = ocr_lang or _TESSERACT_DEFAULT_LANGS
+    # 'auto' lets docling pick by script detection; 'script/...' entries
+    # name script models, which --list-langs reports in the same form.
+    missing = [lang for lang in requested if lang != "auto" and lang not in installed]
+    if not missing:
+        return True, ""
+
+    hints = []
+    for lang in missing:
+        suggestion = _TESSERACT_LANG_HINTS.get(lang.lower())
+        if suggestion:
+            hints.append(
+                f"'{lang}' looks like an ISO 639-1/EasyOCR code; "
+                f"Tesseract names it '{suggestion}'"
+            )
+    # Only suggest installing what is really absent: for 'vi' with 'vie'
+    # already installed, the fix is the spelling, not a package.
+    install_names = []
+    for lang in missing:
+        name = _TESSERACT_LANG_HINTS.get(lang.lower(), lang)
+        if name not in installed and name not in install_names:
+            install_names.append(name)
+    message = (
+        f"Tesseract has no language data for: {', '.join(missing)}. "
+        f"Installed: {', '.join(sorted(installed))}. "
+    )
+    if not ocr_lang:
+        message += (
+            "No --ocr-lang was given, so docling's default "
+            f"({','.join(_TESSERACT_DEFAULT_LANGS)}) applies; pass the languages "
+            "of your documents explicitly, e.g. --ocr-lang vie,eng. "
+        )
+    if hints:
+        message += "; ".join(hints) + ". "
+    if install_names:
+        message += (
+            "Install missing language data with e.g. `apt install "
+            + " ".join(f"tesseract-ocr-{name.replace('_', '-')}" for name in install_names)
+            + "` (Debian/Ubuntu) or `brew install tesseract-lang` (macOS)."
+        )
+    return False, message.strip()
 
 
 def create_converter(
@@ -1136,6 +1233,8 @@ def main():
     # error rather than as a deferred runtime exception during the first request.
     if not args.no_ocr:
         ok, err = _check_ocr_engine_available(args.ocr_engine)
+        if ok and args.ocr_engine == "tesseract":
+            ok, err = _check_tesseract_languages(ocr_lang)
         if not ok:
             logger.error(err)
             sys.exit(2)

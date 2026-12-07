@@ -26,6 +26,7 @@ import org.verapdf.exceptions.InvalidPasswordException;
 import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainers;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.Locale;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -70,6 +71,13 @@ public class CLIMain {
     }
 
     public static void main(String[] args) {
+        try {
+            args = WrapperArguments.resolve(args, System.getenv());
+        } catch (IOException | RuntimeException e) {
+            System.err.println("Error: cannot read the arguments passed in "
+                + WrapperArguments.ENV_VAR + ": " + e.getMessage());
+            System.exit(2);
+        }
         int exitCode = run(args);
         if (exitCode != 0) {
             System.exit(exitCode);
@@ -175,8 +183,9 @@ public class CLIMain {
         return " The path may contain characters the system encoding (" + jnuEncoding
             + ") cannot represent, so Java received '?' in their place. "
             + (windows
-                ? "Enable 'Use Unicode UTF-8 for worldwide language support' in Windows region settings, "
-                    + "or rename the file/folder using ASCII characters only."
+                ? "Run it through the Python or Node.js package (opendataloader-pdf), which passes "
+                    + "such paths intact, enable 'Use Unicode UTF-8 for worldwide language support' "
+                    + "in Windows region settings, or rename the file/folder using ASCII characters only."
                 : "Run with a UTF-8 locale (e.g. LC_ALL=C.UTF-8), "
                     + "or rename the file/folder using ASCII characters only.");
     }

@@ -1,6 +1,8 @@
 import { spawn } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
+import { randomBytes } from 'crypto';
 import { StringDecoder } from 'string_decoder';
 import { fileURLToPath } from 'url';
 
@@ -47,6 +49,67 @@ export function _javaEnv(
   return { ...env, LC_ALL: 'C.UTF-8' };
 }
 
+/** Names a UTF-8 JSON file holding the JAR's arguments (read by WrapperArguments). */
+const ARGS_FILE_ENV = 'OPENDATALOADER_PDF_ARGS_FILE';
+
+/**
+ * Make the JVM write stdout/stderr as UTF-8 on every OS: both streams are
+ * decoded as UTF-8 below, but on Windows the JVM would otherwise encode them
+ * with the ANSI code page, turning Vietnamese file names in log lines into
+ * '?'. file.encoding covers Java 11-17, stdout/stderr.encoding Java 18+.
+ */
+const UTF8_JVM_OPTIONS = [
+  '-Dfile.encoding=UTF-8',
+  '-Dstdout.encoding=UTF-8',
+  '-Dstderr.encoding=UTF-8',
+];
+
+/**
+ * Whether the arguments must bypass the Windows command line. The Windows
+ * `java` launcher decodes its command line with the ANSI code page, so any
+ * character outside it (most Vietnamese letters on a Western code page, all of
+ * them on an East Asian one) reaches the JVM as '?'.
+ *
+ * @internal exported for tests
+ */
+export function _needsArgsFile(args: string[], platform: string = process.platform): boolean {
+  // eslint-disable-next-line no-control-regex
+  return platform === 'win32' && args.some((arg) => /[^\x00-\x7f]/.test(arg));
+}
+
+/**
+ * Arguments and environment to start the JAR with. When an argument would not
+ * survive the Windows command line, the arguments go to a temporary UTF-8 JSON
+ * file instead, the JAR is started with no arguments, and the file is named in
+ * an environment variable: the JVM reads environment variables through the
+ * wide-character API, so the path keeps every character even when the temp
+ * folder is under a Vietnamese user name. `cleanup` removes the file.
+ */
+function prepareJarArguments(
+  args: string[],
+  env: Record<string, string | undefined> | undefined,
+): { args: string[]; env: Record<string, string | undefined> | undefined; cleanup: () => void } {
+  if (!_needsArgsFile(args)) {
+    return { args, env, cleanup: () => {} };
+  }
+  const file = path.join(
+    os.tmpdir(),
+    `opendataloader-args-${process.pid}-${randomBytes(6).toString('hex')}.json`,
+  );
+  fs.writeFileSync(file, JSON.stringify(args), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  return {
+    args: [],
+    env: { ...(env ?? process.env), [ARGS_FILE_ENV]: file },
+    cleanup: () => {
+      try {
+        fs.unlinkSync(file);
+      } catch {
+        // already gone
+      }
+    },
+  };
+}
+
 function executeJar(args: string[], executionOptions: JarExecutionOptions = {}): Promise<string> {
   const { streamOutput = false } = executionOptions;
 
@@ -63,15 +126,22 @@ function executeJar(args: string[], executionOptions: JarExecutionOptions = {}):
     // Force headless AWT so macOS doesn't surface a Dock icon (and steal focus)
     // every time the JVM touches ImageIO/PDFBox rendering. Safe on all OSes —
     // the CLI never opens a UI window, only manipulates BufferedImages.
+    let jarArgs: ReturnType<typeof prepareJarArguments>;
+    try {
+      jarArgs = prepareJarArguments(args, _javaEnv());
+    } catch (err) {
+      return reject(err);
+    }
     const commandArgs = [
       '-Djava.awt.headless=true',
       '-Dapple.awt.UIElement=true',
+      ...UTF8_JVM_OPTIONS,
       '-jar',
       jarPath,
-      ...args,
+      ...jarArgs.args,
     ];
 
-    const javaEnv = _javaEnv();
+    const javaEnv = jarArgs.env;
     const javaProcess = javaEnv ? spawn(command, commandArgs, { env: javaEnv }) : spawn(command, commandArgs);
 
     let stdout = '';
@@ -108,6 +178,7 @@ function executeJar(args: string[], executionOptions: JarExecutionOptions = {}):
     });
 
     javaProcess.on('close', (code) => {
+      jarArgs.cleanup();
       // Flush any trailing bytes the decoder is still holding (always emit
       // them — if we drop them on error paths, error messages with non-ASCII
       // characters lose their tail).
@@ -142,6 +213,7 @@ function executeJar(args: string[], executionOptions: JarExecutionOptions = {}):
     });
 
     javaProcess.on('error', (err: Error) => {
+      jarArgs.cleanup();
       if (err.message.includes('ENOENT')) {
         reject(
           new Error(

@@ -804,8 +804,10 @@ public class DocumentProcessor {
             String which = imageOnlyPages.size() == processedPages ? "All " + processedPages + " page(s)"
                 : imageOnlyPages.size() + " of " + processedPages + " page(s) " + abbreviate(imageOnlyPages);
             LOGGER.log(Level.WARNING, which + " contain images but no extractable text (scanned or image-only). "
-                + "Text on them needs OCR: run the hybrid backend with --force-ocr "
-                + "(opendataloader-pdf-hybrid --force-ocr) and convert with --hybrid docling-fast.");
+                + "Text on them needs OCR: start the hybrid backend (opendataloader-pdf-hybrid, "
+                + "with --ocr-lang for the document's languages, e.g. "
+                + "--ocr-engine tesseract --ocr-lang vie,eng for Vietnamese) "
+                + "and convert with --hybrid docling-fast.");
         }
         return imageOnlyPages;
     }

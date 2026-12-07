@@ -444,3 +444,43 @@ def test_main_skips_engine_check_when_no_ocr(monkeypatch, caplog):
 
     hybrid_server.main()  # must not raise SystemExit
     assert called["which"] is False
+
+
+# ---------- _check_tesseract_languages ----------
+
+
+def test_tesseract_languages_ok_when_installed():
+    ok, msg = hybrid_server._check_tesseract_languages(
+        ["vie", "eng"], installed={"eng", "vie", "osd"}
+    )
+    assert ok and msg == ""
+
+
+def test_tesseract_languages_hint_iso639_1_code():
+    """'vi,en' is the EasyOCR spelling; Tesseract needs 'vie,eng'."""
+    ok, msg = hybrid_server._check_tesseract_languages(["vi", "en"], installed={"eng", "vie"})
+    assert not ok
+    assert "'vi'" in msg and "'vie'" in msg
+    assert "'en'" in msg and "'eng'" in msg
+    # Both traineddata files are installed; only the spelling is wrong.
+    assert "apt install" not in msg
+
+
+def test_tesseract_languages_missing_traineddata_names_package():
+    ok, msg = hybrid_server._check_tesseract_languages(["vie"], installed={"eng", "osd"})
+    assert not ok
+    assert "tesseract-ocr-vie" in msg
+
+
+def test_tesseract_languages_default_needs_all_four():
+    """Without --ocr-lang docling asks for eng,spa,fra,deu; a stock install
+    with only English must fail at startup, not on every request."""
+    ok, msg = hybrid_server._check_tesseract_languages(None, installed={"eng", "osd"})
+    assert not ok
+    assert "--ocr-lang" in msg
+
+
+def test_tesseract_languages_auto_and_unreadable_list_pass():
+    assert hybrid_server._check_tesseract_languages(["auto"], installed={"eng"})[0]
+    with patch.object(hybrid_server, "_installed_tesseract_languages", return_value=None):
+        assert hybrid_server._check_tesseract_languages(["vie"])[0]

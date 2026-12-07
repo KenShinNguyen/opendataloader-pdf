@@ -144,6 +144,58 @@ jobs:
           path: java/opendataloader-pdf-cli/target/*.jar
           retention-days: 1
 
+  # The Windows java launcher decodes its command line with the ANSI code
+  # page, so Vietnamese file names used to reach the JVM as '?' and be
+  # reported as not found. The wrappers now hand such arguments over in a
+  # UTF-8 file; this runs that path on a real Windows runner.
+  windows-unicode-paths:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: java-build
+          path: jar-artifact
+
+      - name: Convert a PDF with a Vietnamese name through the Python wrapper
+        shell: python
+        run: |
+          import glob, os, pathlib, shutil, subprocess, sys
+          jar = [j for j in glob.glob("jar-artifact/*.jar")
+                 if not os.path.basename(j).startswith("original-")][0]
+          pkg = pathlib.Path("python/opendataloader-pdf/src")
+          (pkg / "opendataloader_pdf/jar").mkdir(exist_ok=True)  # gitignored, made by the build
+          shutil.copy(jar, pkg / "opendataloader_pdf/jar/opendataloader-pdf-cli.jar")
+          # Letters outside windows-1252: "Ke hoach dao tao" with diacritics.
+          work = pathlib.Path(os.environ["RUNNER_TEMP"]) / "T\u00e0i li\u1ec7u"
+          out = work / "K\u1ebft qu\u1ea3"
+          work.mkdir(parents=True, exist_ok=True)
+          pdf = work / "K\u1ebf ho\u1ea1ch \u0111\u00e0o t\u1ea1o.pdf"
+          shutil.copy("samples/pdf/lorem.pdf", pdf)
+          subprocess.run(
+              [sys.executable, "-m", "opendataloader_pdf", str(pdf),
+               "-o", str(out), "-f", "text"],
+              cwd=pkg, check=True)
+          txt = out / (pdf.stem + ".txt")
+          if not txt.is_file() or txt.stat().st_size == 0:
+              sys.exit(f"expected non-empty output, found: {list(out.glob('*'))}")
+          print("ok:", txt.name.encode("unicode_escape").decode())
+
   benchmark:
     needs: test
     runs-on: ubuntu-latest

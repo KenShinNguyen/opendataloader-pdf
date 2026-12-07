@@ -16,6 +16,7 @@
 package org.opendataloader.pdf.hybrid;
 
 import org.junit.jupiter.api.Assertions;
+import org.verapdf.wcag.algorithms.entities.content.ImageChunk;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.opendataloader.pdf.containers.StaticLayoutContainers;
@@ -392,5 +393,48 @@ public class TriageProcessorTest {
         row2.getCells()[1] = new TableBorderCell(1, 1, 1, 1, 0L);
         row2.getCells()[1].setBoundingBox(new BoundingBox(0, 55.0, 10.0, 100.0, 55.0));
         tableBorder.getRows()[1] = row2;
+    }
+
+    private static TriageProcessor.TriageSignals signalsWithLargestImage(double ratio, double aspectRatio) {
+        return new TriageProcessor.TriageSignals(0, 0, 0.0, 0, false, false,
+                0, 0, 0, false, false, false, false,
+                0, 0, 0.0, false, ratio, aspectRatio);
+    }
+
+    @Test
+    public void testPortraitFullPageScanIsImageOnly() {
+        // A4 scan: one image over the whole page, aspect ratio ~0.71, no text.
+        List<IObject> contents = new ArrayList<>();
+        contents.add(new ImageChunk(new BoundingBox(0, 0, 0, 595, 842)));
+        TriageProcessor.TriageSignals signals = signalsWithLargestImage(1.0, 0.71);
+
+        Assertions.assertFalse(signals.hasLargeImage(),
+            "precondition: the landscape table-image signal does not catch portrait scans");
+        Assertions.assertTrue(TriageProcessor.isImageOnlyPage(contents, signals));
+    }
+
+    @Test
+    public void testScanWithWhitespaceOnlyTextIsImageOnly() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(new ImageChunk(new BoundingBox(0, 0, 0, 595, 842)));
+        contents.add(new TextChunk(new BoundingBox(0, 10, 10, 20, 20), "   ", 10, 10));
+        Assertions.assertTrue(TriageProcessor.isImageOnlyPage(contents, signalsWithLargestImage(0.9, 0.71)));
+    }
+
+    @Test
+    public void testSearchableScanWithTextLayerIsNotImageOnly() {
+        // An OCR'd ("searchable") scan already carries a text layer.
+        List<IObject> contents = new ArrayList<>();
+        contents.add(new ImageChunk(new BoundingBox(0, 0, 0, 595, 842)));
+        contents.add(new TextChunk(new BoundingBox(0, 72, 700, 300, 712), "Cộng hòa xã hội", 12, 700));
+        Assertions.assertFalse(TriageProcessor.isImageOnlyPage(contents, signalsWithLargestImage(1.0, 0.71)));
+    }
+
+    @Test
+    public void testSmallImageWithoutTextIsNotImageOnly() {
+        // A logo on an otherwise blank page is not a scan.
+        List<IObject> contents = new ArrayList<>();
+        contents.add(new ImageChunk(new BoundingBox(0, 72, 700, 172, 800)));
+        Assertions.assertFalse(TriageProcessor.isImageOnlyPage(contents, signalsWithLargestImage(0.02, 1.0)));
     }
 }
