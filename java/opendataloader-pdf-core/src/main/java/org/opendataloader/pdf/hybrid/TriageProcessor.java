@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.SortedSet;
+import java.util.regex.Pattern;
 
 /**
  * Processor for triaging PDF pages to determine the optimal processing path.
@@ -117,6 +118,14 @@ public class TriageProcessor {
 
     /** X difference epsilon for gap detection. */
     private static final double X_DIFFERENCE_EPSILON = 1.5;
+
+    /**
+     * A table caption at the start of a line: "Table 2.", "TABLE 3:", "Tab. 4.", "표 1.".
+     * The number must be followed by punctuation, so prose that merely opens with a
+     * reference ("Table 2 shows ...") does not match.
+     */
+    private static final Pattern TABLE_CAPTION_PATTERN = Pattern.compile(
+            "^\\s*(?:Table|TABLE|Tab\\.|표)\\s*[0-9]+(?:\\s*[.:\u2013\u2014-]|(?:\\.[0-9]+)+)");
 
     /**
      * Triage decision indicating which processing path to use.
@@ -624,7 +633,7 @@ public class TriageProcessor {
      *   <li>CID font extraction failure (replacement char ratio >= 30%)</li>
      *   <li>Scanned / image-only page (needs OCR)</li>
      *   <li>TableBorder presence (most reliable)</li>
-     *   <li>Suspicious text patterns</li>
+     *   <li>Table caption at the start of a line ("Table 2. ...")</li>
      *   <li>High LineChunk ratio</li>
      *   <li>Grid pattern detection (aligned baselines with gaps)</li>
      * </ol>
@@ -693,6 +702,13 @@ public class TriageProcessor {
             return TriageResult.backend(pageNumber, 0.85, signals);
         }
 
+        // Signal 3.7: A table caption on the page. A borderless table has no lines
+        // for the vector signals to see and often too few aligned columns for the text
+        // signals, but its caption still names it.
+        if (hasTableCaption(filteredContents)) {
+            return TriageResult.backend(pageNumber, 0.85, signals);
+        }
+
         // Signal 4: Suspicious text patterns (catches borderless tables)
         // Note: Disabled (Experiment 003, 2026-01-03)
         // This signal caused 19 FPs (28.4%) by detecting large gaps in non-table layouts
@@ -716,6 +732,75 @@ public class TriageProcessor {
 
         // Default: Route to JAVA for simple text-only content
         return TriageResult.java(pageNumber, 0.9, signals);
+    }
+
+    /**
+     * Whether a line of the page starts with a table caption ("Table 2. ...").
+     *
+     * @param filteredContents the filtered page contents
+     * @return true if some text line opens with a numbered table caption
+     */
+    static boolean hasTableCaption(List<IObject> filteredContents) {
+        if (filteredContents == null) {
+            return false;
+        }
+        List<TextChunk> chunks = new ArrayList<>();
+        for (IObject content : filteredContents) {
+            if (content instanceof TextChunk && !((TextChunk) content).isWhiteSpaceChunk()) {
+                chunks.add((TextChunk) content);
+            }
+        }
+        for (TextChunk chunk : chunks) {
+            String value = chunk.getValue().trim();
+            if (!(value.startsWith("T") || value.startsWith("표")) || !startsLine(chunk, chunks)) {
+                continue;
+            }
+            StringBuilder line = new StringBuilder(chunk.getValue());
+            TextChunk last = chunk;
+            // Glue on the chunks that follow on the same baseline, enough to read the
+            // caption label even when "Table", the number and the dot are separate chunks.
+            for (int step = 0; step < 4 && line.length() < 24; step++) {
+                TextChunk next = nextOnLine(last, chunks);
+                if (next == null) {
+                    break;
+                }
+                line.append(next.getLeftX() - last.getRightX() > 0.15 * last.getFontSize() ? " " : "")
+                    .append(next.getValue());
+                last = next;
+            }
+            if (TABLE_CAPTION_PATTERN.matcher(line).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean sameLine(TextChunk a, TextChunk b) {
+        return Math.abs(a.getBaseLine() - b.getBaseLine()) < 0.3 * Math.max(a.getFontSize(), b.getFontSize());
+    }
+
+    private static boolean startsLine(TextChunk chunk, List<TextChunk> chunks) {
+        for (TextChunk other : chunks) {
+            if (other != chunk && sameLine(chunk, other) && other.getRightX() <= chunk.getLeftX() + 0.5
+                && chunk.getLeftX() - other.getRightX() < 2.0 * chunk.getFontSize()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static TextChunk nextOnLine(TextChunk chunk, List<TextChunk> chunks) {
+        TextChunk best = null;
+        for (TextChunk other : chunks) {
+            if (other == chunk || !sameLine(chunk, other) || other.getLeftX() < chunk.getRightX() - 0.5
+                || other.getLeftX() - chunk.getRightX() > 2.0 * chunk.getFontSize()) {
+                continue;
+            }
+            if (best == null || other.getLeftX() < best.getLeftX()) {
+                best = other;
+            }
+        }
+        return best;
     }
 
     /**

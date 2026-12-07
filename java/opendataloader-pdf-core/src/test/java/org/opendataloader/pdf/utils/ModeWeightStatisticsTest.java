@@ -142,4 +142,35 @@ class ModeWeightStatisticsTest {
 
         assertThat(statistics.getDominantScore()).isCloseTo(12.0, Offset.offset(0.001));
     }
+
+    /** A chapter title set above the heading window still ranks as the largest size. */
+    @Test
+    void getBoostRanksScoresAboveTheHeadingWindow() {
+        ModeWeightStatistics statistics = new ModeWeightStatistics(10.0, 32.0, 10.0, 13.0);
+        for (int i = 0; i < 20; i++) {
+            statistics.addScore(10.5);
+        }
+        statistics.addScore(16.0);
+        statistics.addScore(33.0);
+
+        assertThat(statistics.getBoost(33.0)).isCloseTo(1.0, Offset.offset(0.001));
+        assertThat(statistics.getBoost(16.0)).isCloseTo(0.5, Offset.offset(0.001));
+    }
+
+    /**
+     * Body text set below the heading window (7pt): a 9.5pt heading is still larger than
+     * the body and earns the boost, although it is below the window's minimum.
+     */
+    @Test
+    void getBoostRanksScoresAboveASmallBody() {
+        ModeWeightStatistics statistics = new ModeWeightStatistics(10.0, 32.0, 10.0, 13.0);
+        for (int i = 0; i < 20; i++) {
+            statistics.addScore(7.0);
+        }
+        statistics.addScore(9.5);
+
+        assertThat(statistics.getBoost(9.5)).isCloseTo(1.0, Offset.offset(0.001));
+        assertThat(statistics.getBoost(7.0)).isCloseTo(0.0, Offset.offset(0.001));
+    }
+
 }

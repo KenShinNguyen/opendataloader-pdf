@@ -49,6 +49,7 @@ public class ListProcessor {
     private static final double LIST_ITEM_PROBABILITY = 0.7;
     private static final double LIST_ITEM_BASELINE_DIFFERENCE = 1.2;
     private static final double LIST_ITEM_X_INTERVAL_RATIO = 0.3;
+    private static final double HEADING_FONT_SIZE_RATIO = 0.05;
     private static final Pattern ATTACHMENTS_PATTERN = Pattern.compile("^붙\\s*임\\s*(?=.)");
     private static final Pattern DOUBLE_PATTERN = Pattern.compile("\\d+\\.\\d+");
 
@@ -380,6 +381,12 @@ public class ListProcessor {
                 return false;
             }
         } else {
+            if (listLine.getFontSize() > currentLine.getFontSize() * (1 + HEADING_FONT_SIZE_RATIO)) {
+                // A one-line item set larger than the line below it is a lettered or
+                // numbered heading ("A Contributions") over its first body line, not an
+                // item wrapping onto a second line.
+                return false;
+            }
             double maxXGap = getMaxXGap(listLine.getFontSize());
             if (currentLine.getLeftX() < listLine.getLeftX() - maxXGap) {
                 return false;

@@ -16,6 +16,7 @@
 package org.opendataloader.pdf.processors;
 
 import org.junit.jupiter.api.Assertions;
+import org.opendataloader.pdf.containers.StaticLayoutContainers;
 import org.junit.jupiter.api.Test;
 import org.verapdf.wcag.algorithms.entities.IObject;
 import org.verapdf.wcag.algorithms.entities.SemanticParagraph;
@@ -145,5 +146,31 @@ public class ListProcessorTest {
             "Content should not be empty after processing");
         Assertions.assertTrue(contents.get(0).size() <= originalSize,
             "Content size should not exceed original size");
+    }
+
+    /**
+     * Lettered appendix headings ("A Contributions", "B Related Works") set larger than
+     * the body: the body line under each heading is not the heading item wrapping onto a
+     * second line.
+     */
+    @Test
+    public void testLargerOneLineItemDoesNotAbsorbSmallerLineBelow() {
+        StaticLayoutContainers.setCurrentContentId(1L);
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        List<IObject> pageContents = new ArrayList<>();
+        List<List<IObject>> contents = new ArrayList<>();
+        contents.add(pageContents);
+        pageContents.add(new TextLine(new TextChunk(new BoundingBox(0, 10.0, 100.0, 120.0, 112.0),
+            "1. Contributions", 12, 100.0)));
+        pageContents.add(new TextLine(new TextChunk(new BoundingBox(0, 10.0, 86.0, 200.0, 96.0),
+            "The contributions of this study are as follows", 10, 86.0)));
+        pageContents.add(new TextLine(new TextChunk(new BoundingBox(0, 10.0, 60.0, 120.0, 72.0),
+            "2. Related Works", 12, 60.0)));
+        pageContents.add(new TextLine(new TextChunk(new BoundingBox(0, 10.0, 46.0, 200.0, 56.0),
+            "Following the advent of language models we study", 10, 46.0)));
+        ListProcessor.processLists(contents, false);
+        PDFList list = (PDFList) contents.get(0).stream().filter(o -> o instanceof PDFList).findFirst().orElseThrow();
+        Assertions.assertEquals(1, list.getListItems().get(0).getLinesNumber());
     }
 }

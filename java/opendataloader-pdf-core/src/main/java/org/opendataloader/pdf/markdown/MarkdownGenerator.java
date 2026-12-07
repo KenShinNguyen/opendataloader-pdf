@@ -603,13 +603,22 @@ public class MarkdownGenerator implements Closeable {
 
     protected void writeContents(List<IObject> contents, boolean isTable) throws IOException {
         boolean wroteAnyContent = false;
+        // Unsupported contents (a cell's divider lines) are skipped, so the last one
+        // written decides where the cell ends, not the last one in the list.
+        int lastSupported = -1;
+        for (int i = contents.size() - 1; i >= 0; i--) {
+            if (isSupportedContent(contents.get(i))) {
+                lastSupported = i;
+                break;
+            }
+        }
         for (int i = 0; i < contents.size(); i++) {
             IObject content = contents.get(i);
             if (!isSupportedContent(content)) {
                 continue;
             }
             this.write(content);
-            boolean isLastContent = i == contents.size() - 1;
+            boolean isLastContent = i == lastSupported;
             if (!isTable || !isLastContent) {
                 writeContentsSeparator();
             }

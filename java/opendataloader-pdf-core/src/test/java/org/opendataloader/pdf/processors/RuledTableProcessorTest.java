@@ -186,4 +186,96 @@ class RuledTableProcessorTest {
 
         assertTrue(RuledTableProcessor.detectTables(contents).isEmpty());
     }
+
+    /** A 15pt shading band over the table row whose top edge is {@code top}. */
+    private static LineChunk stripe(double left, double right, double top) {
+        // a filled rectangle: end points half its height inside the rectangle
+        return new LineChunk(0, left + 7.5, top - 7.5, right - 7.5, top - 7.5, 15);
+    }
+
+    /**
+     * A zebra-striped table with no rules: every other 15pt row is shaded, and a thin
+     * divider runs down after the first column (doc 064 of the benchmark).
+     */
+    private static List<IObject> zebra() {
+        List<IObject> contents = new ArrayList<>();
+        String[][] rows = {{null, "Foreign", "Domestic"}, {"MANILA", "2454", "6,125"}, {"CEBU", "1138", "79,500"},
+            {"BATANGAS", "958", "13,196"}, {"SUBIC", "313", "136"}};
+        for (int i = 0; i < rows.length; i++) {
+            double top = 700 - 15 * i;
+            if (i % 2 == 0) {
+                contents.add(stripe(LEFT, RIGHT, top));
+            }
+            row(contents, top - 11, rows[i]);
+            contents.add(new LineChunk(0, 200, top - 15, 200, top, 0.5));
+        }
+        return contents;
+    }
+
+    @Test
+    void detectsZebraStripedTable() {
+        List<TableBorder> tables = RuledTableProcessor.detectTables(zebra());
+
+        assertEquals(1, tables.size());
+        TableBorder table = tables.get(0);
+        assertEquals(5, table.getNumberOfRows());
+        assertEquals(3, table.getNumberOfColumns());
+        assertEquals(700, table.getTopY(), 0.01);
+        assertEquals(625, table.getBottomY(), 0.01);
+    }
+
+    @Test
+    void loneShadedTitleBarIsNotATable() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(stripe(LEFT, RIGHT, 700));
+        row(contents, 689, "Results", "by", "year");
+
+        assertTrue(RuledTableProcessor.detectTables(contents).isEmpty());
+    }
+
+    @Test
+    void barsOfDifferentLengthsAreNotStripes() {
+        List<IObject> contents = new ArrayList<>();
+        double[] rights = {RIGHT, 300, 360, 250, 330};
+        for (int i = 0; i < rights.length; i++) {
+            double top = 700 - 15 * i;
+            contents.add(stripe(LEFT, rights[i], top));
+            row(contents, top - 11, "Label", "12", "34");
+        }
+
+        assertTrue(RuledTableProcessor.detectTables(contents).isEmpty());
+    }
+
+    /** A booktabs group header centred in one column, its group marked by a cmidrule. */
+    private static List<IObject> groupHeader(boolean withCmidrule) {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(rule(720));
+        row(contents, 705, "Name", "Group", null);
+        if (withCmidrule) {
+            contents.add(new LineChunk(0, 215, 699, 395, 699, 0.5));
+        }
+        row(contents, 685, "Model", "Score", "Size");
+        row(contents, 660, "Alpha", "52K", "7B");
+        row(contents, 645, "Beta", "100K", "13B");
+        contents.add(rule(635));
+        return contents;
+    }
+
+    @Test
+    void cmidruleWidensGroupHeaderSpan() {
+        TableBorder table = RuledTableProcessor.detectTables(groupHeader(true)).get(0);
+
+        assertEquals(3, table.getNumberOfColumns());
+        TableBorderCell header = table.getCell(0, 1);
+        assertEquals(2, header.getColSpan());
+        assertTrue(table.getCell(0, 2) == header, "the spanned position holds the same cell");
+        assertEquals(1, table.getCell(0, 0).getColSpan());
+    }
+
+    @Test
+    void groupHeaderWithoutCmidruleKeepsOneColumn() {
+        TableBorder table = RuledTableProcessor.detectTables(groupHeader(false)).get(0);
+
+        assertEquals(1, table.getCell(0, 1).getColSpan());
+    }
 }

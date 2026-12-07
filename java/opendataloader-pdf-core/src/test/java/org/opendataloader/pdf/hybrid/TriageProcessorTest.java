@@ -437,4 +437,59 @@ public class TriageProcessorTest {
         contents.add(new ImageChunk(new BoundingBox(0, 72, 700, 172, 800)));
         Assertions.assertFalse(TriageProcessor.isImageOnlyPage(contents, signalsWithLargestImage(0.02, 1.0)));
     }
+
+    private static TextChunk chunkAt(String text, double left, double right, double baseline) {
+        return new TextChunk(new BoundingBox(0, left, baseline, right, baseline + 10), text, 10, baseline);
+    }
+
+    @Test
+    public void testTableCaptionAtLineStartIsDetected() {
+        // A borderless table's caption: the only sign of the table the triage can read.
+        List<IObject> contents = new ArrayList<>();
+        contents.add(chunkAt("Table 2.", 72, 110, 500));
+        contents.add(chunkAt("Contents of Saccharometers when testing fermentation", 112, 400, 500));
+        Assertions.assertTrue(TriageProcessor.hasTableCaption(contents));
+    }
+
+    @Test
+    public void testTableCaptionSplitAcrossChunksIsDetected() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(chunkAt("TABLE", 72, 100, 500));
+        contents.add(chunkAt("3", 103, 108, 500));
+        contents.add(chunkAt(":", 108, 110, 500));
+        contents.add(chunkAt("Results by year", 113, 200, 500));
+        Assertions.assertTrue(TriageProcessor.hasTableCaption(contents));
+    }
+
+    @Test
+    public void testDottedTableNumberIsDetected() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(chunkAt("Table 4.1 Survey respondents", 72, 250, 500));
+        Assertions.assertTrue(TriageProcessor.hasTableCaption(contents));
+    }
+
+    @Test
+    public void testProseOpeningWithTableReferenceIsNotACaption() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(chunkAt("Table 2 shows the amounts used in each tube.", 72, 400, 500));
+        Assertions.assertFalse(TriageProcessor.hasTableCaption(contents));
+    }
+
+    @Test
+    public void testTableReferenceInsideALineIsNotACaption() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(chunkAt("the amounts listed in", 72, 160, 500));
+        contents.add(chunkAt("Table 2. Then add", 163, 240, 500));
+        Assertions.assertFalse(TriageProcessor.hasTableCaption(contents));
+    }
+
+    @Test
+    public void testPageWithTableCaptionIsRoutedToBackend() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(chunkAt("Table 2.", 72, 110, 500));
+        contents.add(chunkAt("Contents of Saccharometers", 112, 300, 500));
+        contents.add(chunkAt("Ordinary body text below the caption.", 72, 400, 480));
+        TriageResult result = TriageProcessor.classifyPage(contents, 0, new TriageThresholds());
+        Assertions.assertEquals(TriageDecision.BACKEND, result.getDecision());
+    }
 }

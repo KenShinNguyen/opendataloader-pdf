@@ -136,7 +136,7 @@ public class MarginAnnotationProcessor {
         List<IObject> annotations = new ArrayList<>();
         for (IObject content : pageContents) {
             MarginAnnotation.Position position = content instanceof SemanticParagraph
-                    ? classify(content, bodyLeft, bodyRight) : null;
+                    ? classify(content, bodyLeft, bodyRight, bodyCandidates) : null;
             if (position == null) {
                 remaining.add(content);
             } else if (!isBareNumber(((SemanticParagraph) content).getValue())) {
@@ -186,7 +186,7 @@ public class MarginAnnotationProcessor {
         List<TextLine> rightLines = new ArrayList<>();
         for (IObject content : pageContents) {
             MarginAnnotation.Position position = content instanceof TextLine
-                    ? classify(content, bodyLeft, bodyRight) : null;
+                    ? classify(content, bodyLeft, bodyRight, bodyCandidates) : null;
             if (position == MarginAnnotation.Position.LEFT) {
                 leftLines.add((TextLine) content);
             } else if (position == MarginAnnotation.Position.RIGHT) {
@@ -283,7 +283,8 @@ public class MarginAnnotationProcessor {
         return bodyCandidates;
     }
 
-    private static MarginAnnotation.Position classify(IObject candidate, double bodyLeft, double bodyRight) {
+    private static MarginAnnotation.Position classify(IObject candidate, double bodyLeft, double bodyRight,
+                                                      List<IObject> bodyCandidates) {
         double left = candidate.getLeftX();
         double right = candidate.getRightX();
         double width = candidate.getWidth();
@@ -297,11 +298,31 @@ public class MarginAnnotationProcessor {
         if (!isRightMargin && !isLeftMargin) {
             return null;
         }
+        if (overlapsBodyColumn(candidate, bodyCandidates)) {
+            // Another column of body text runs under it - on a multi-column page the
+            // median edges above are those of one column, and a heading at the top of
+            // the next column sits "outside" them without being in any margin.
+            return null;
+        }
         if (height > ROTATED_CAPTION_ASPECT_RATIO * width && width >= ROTATED_CAPTION_MIN_WIDTH) {
             // Rotated image credit, not a callout - leave it where it was found.
             return null;
         }
         return isRightMargin ? MarginAnnotation.Position.RIGHT : MarginAnnotation.Position.LEFT;
+    }
+
+    private static boolean overlapsBodyColumn(IObject candidate, List<IObject> bodyCandidates) {
+        for (IObject body : bodyCandidates) {
+            if (body == candidate) {
+                continue;
+            }
+            double overlap = Math.min(candidate.getRightX(), body.getRightX())
+                    - Math.max(candidate.getLeftX(), body.getLeftX());
+            if (overlap > COLUMN_EDGE_TOLERANCE) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static double median(List<IObject> nodes, boolean leftEdge) {
