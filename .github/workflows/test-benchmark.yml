@@ -200,6 +200,36 @@ jobs:
               sys.exit(f"expected non-empty output, found: {list(out.glob('*'))}")
           print("ok:", txt.name.encode("unicode_escape").decode())
 
+  # The CLI built as a GraalVM native executable must convert exactly as the JAR
+  # does. Its reachability metadata was recorded from sample runs, so a code path
+  # those runs never reached could fail only in the native build; comparing every
+  # benchmark PDF and sample catches that before it ships.
+  native:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup GraalVM
+        uses: graalvm/setup-graalvm@v1
+        with:
+          distribution: 'graalvm-community'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Build JAR and native executable
+        working-directory: java
+        run: mvn -B -Pnative -DskipTests install
+
+      - name: Fetch benchmark PDFs
+        run: git clone --depth 1 https://github.com/opendataloader-project/opendataloader-bench.git "$RUNNER_TEMP/bench"
+
+      - name: Compare native output with the JAR's
+        run: |
+          ./scripts/verify-native.sh "$RUNNER_TEMP/bench/pdfs" -- -f json,markdown,html,text --table-method cluster
+          ./scripts/verify-native.sh samples/pdf -- -f json,markdown,html,text,pdf --image-output external
+
   benchmark:
     needs: test
     runs-on: ubuntu-latest

@@ -1,0 +1,68 @@
+{
+  "resources": {
+    "includes": [
+      {
+        "pattern": "\\QMETA-INF/services/java.lang.System$LoggerFinder\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/java.net.spi.URLStreamHandlerProvider\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/java.time.zone.ZoneRulesProvider\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/javax.imageio.spi.ImageInputStreamSpi\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/javax.imageio.spi.ImageOutputStreamSpi\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/javax.imageio.spi.ImageReaderSpi\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/javax.imageio.spi.ImageTranscoderSpi\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/javax.imageio.spi.ImageWriterSpi\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/javax.xml.parsers.DocumentBuilderFactory\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/org.apache.commons.logging.LogFactory\\E"
+      },
+      {
+        "pattern": "\\QMETA-INF/services/org.apache.pdfbox.jbig2.util.cache.CacheBridge\\E"
+      },
+      {
+        "pattern": "\\Qcommons-logging.properties\\E"
+      },
+      {
+        "pattern": "\\Qfont/\\E.*"
+      },
+      {
+        "pattern": "\\Qorg/apache/fontbox/\\E.*"
+      },
+      {
+        "pattern": "\\Qorg/apache/pdfbox/resources/\\E.*"
+      },
+      {
+        "pattern": "\\Qorg/opendataloader/\\E.*\\.txt"
+      },
+      {
+        "pattern": "java.base:\\Qjdk/internal/icu/impl/data/\\E.*"
+      },
+      {
+        "pattern": "java.desktop:\\Qsun/java2d/cmm/profiles/\\E.*"
+      }
+    ]
+  },
+  "bundles": [
+    {
+      "name": "sun.awt.resources.awt",
+      "classNames": [
+        "sun.awt.resources.awt"
+      ]
+    }
+  ]
+}

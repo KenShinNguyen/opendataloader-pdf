@@ -134,4 +134,51 @@
         </plugins>
     </build>
 
+    <profiles>
+        <!--
+            Native executable built with GraalVM native-image: no Java runtime needed to run
+            it, and a single file converts in tens of milliseconds instead of a JVM start.
+            Needs a GraalVM JDK (JAVA_HOME or GRAALVM_HOME). Builds from the shaded JAR, so
+            the image holds exactly what the JAR does; options and reachability metadata are
+            in src/main/resources/META-INF/native-image. Output: target/opendataloader-pdf,
+            plus the AWT and font libraries it loads, which must stay beside it.
+
+                mvn -Pnative -DskipTests package
+        -->
+        <profile>
+            <id>native</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.graalvm.buildtools</groupId>
+                        <artifactId>native-maven-plugin</artifactId>
+                        <version>${native-maven.plugin.version}</version>
+                        <extensions>true</extensions>
+                        <executions>
+                            <execution>
+                                <id>build-native</id>
+                                <goals>
+                                    <goal>compile-no-fork</goal>
+                                </goals>
+                                <phase>package</phase>
+                            </execution>
+                        </executions>
+                        <configuration>
+                            <imageName>opendataloader-pdf</imageName>
+                            <mainClass>org.opendataloader.pdf.cli.CLIMain</mainClass>
+                            <classpath>
+                                <param>${project.build.directory}/${project.build.finalName}.jar</param>
+                            </classpath>
+                            <!-- shared GraalVM metadata would add configuration for libraries
+                                 the recorded runs never reached; keep the image to what was tested -->
+                            <metadataRepository>
+                                <enabled>false</enabled>
+                            </metadataRepository>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+
 </project>
