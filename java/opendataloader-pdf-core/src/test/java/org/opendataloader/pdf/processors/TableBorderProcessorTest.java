@@ -309,6 +309,41 @@ public class TableBorderProcessorTest {
     }
 
     @Test
+    public void testContentsListIsLeftAsText() {
+        List<IObject> result = processTwoColumnList(900L, new String[]{"7", "12", "21"});
+
+        Assertions.assertEquals(6, result.size());
+        Assertions.assertTrue(result.stream().noneMatch(content -> content instanceof TableBorder));
+    }
+
+    @Test
+    public void testTableWithDecreasingNumbersIsKept() {
+        List<IObject> result = processTwoColumnList(1000L, new String[]{"30", "12", "7"});
+
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertTrue(result.get(0) instanceof TableBorder);
+    }
+
+    /** Processes a 3x2 table of entries with the given numbers in its last column. */
+    private List<IObject> processTwoColumnList(long contentId, String[] numbers) {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        StaticLayoutContainers.setCurrentContentId(contentId);
+        TableBordersCollection tableBordersCollection = new TableBordersCollection();
+        StaticContainers.setTableBordersCollection(tableBordersCollection);
+        SortedSet<TableBorder> tables = new TreeSet<>(new TableBorder.TableBordersComparator());
+        tables.add(createTable(0, 10.0, 10.0, 210.0, 70.0, 3, 2, contentId / 10));
+        tableBordersCollection.getTableBorders().add(tables);
+        List<IObject> contents = new ArrayList<>();
+        for (int row = 0; row < 3; row++) {
+            double bottomY = 55.0 - (row * 20.0);
+            contents.add(createTextChunk(0, 15.0, bottomY, 90.0, bottomY + 8.0, "Chapter " + (row + 1)));
+            contents.add(createTextChunk(0, 190.0, bottomY, 200.0, bottomY + 8.0, numbers[row]));
+        }
+        return TableBorderProcessor.processTableBorders(contents, 0);
+    }
+
+    @Test
     public void testNormalizationKeepsOriginalTableWhenRebuildLosesColumns() {
         TableBorder tableBorder = createTable(0, 10.0, 10.0, 260.0, 110.0, 2, 5, 50L);
         populateOriginalTableContents(tableBorder);
