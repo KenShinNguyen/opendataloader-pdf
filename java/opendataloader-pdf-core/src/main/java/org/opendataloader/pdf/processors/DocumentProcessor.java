@@ -769,6 +769,7 @@ public class DocumentProcessor {
             StaticContainers.setTextLineSpaceRatio(textLineSpaceRatio);
         }
         document.parseChunks();
+        RuleSegmentMerger.mergeSegments(StaticContainers.getLinesCollection(), document.getNumberOfPages());
         LinesPreprocessingConsumer linesPreprocessingConsumer = new LinesPreprocessingConsumer();
         linesPreprocessingConsumer.findTableBorders();
         StaticContainers.setTableBordersCollection(new TableBordersCollection(linesPreprocessingConsumer.getTableBorders()));
