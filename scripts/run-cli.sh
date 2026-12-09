@@ -22,13 +22,24 @@ DEFAULT_ARGS=("-f" "json,markdown,html,pdf" "-o" "$ROOT_DIR/samples/temp" "$ROOT
 # Check if Java is installed
 command -v java >/dev/null || { echo "Error: java not found"; exit 1; }
 
-# Find the shaded JAR (excludes original-* and *-sources.jar)
+# Find the shaded JAR (excludes original-* and *-sources.jar). With JARs of two
+# versions in target/, taking the first match could run a stale build, so more
+# than one match is an error that names them all.
 find_jar() {
-    find "$JAR_DIR" -maxdepth 1 -name "opendataloader-pdf-cli-*.jar" \
+    local jars count
+    jars=$(find "$JAR_DIR" -maxdepth 1 -name "opendataloader-pdf-cli-*.jar" \
         ! -name "original-*" \
         ! -name "*-sources.jar" \
         ! -name "*-javadoc.jar" \
-        2>/dev/null | head -1
+        2>/dev/null | sort)
+    count=$(printf '%s\n' "$jars" | grep -c . || true)
+    if [ "$count" -gt 1 ]; then
+        echo "Error: found $count CLI JARs in $JAR_DIR:" >&2
+        printf '%s\n' "$jars" | sed 's/^/  /' >&2
+        echo "Run a clean build so only the current one is left: (cd java && mvn clean package -DskipTests)" >&2
+        return 1
+    fi
+    echo "$jars"
 }
 
 JAR_PATH=$(find_jar)

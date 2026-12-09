@@ -72,7 +72,12 @@ To suggest a new feature:
 
 4. **Build** the project:
 
-   **Prerequisites:** Java 11+, Maven, Python 3.10+, uv, Node.js 24 (current active LTS), pnpm via `corepack enable pnpm`
+   **Prerequisites:** JDK 21, Maven, Python 3.10+, uv, Node.js 24 (current active LTS), pnpm via `corepack enable pnpm`
+
+   JDK 21 is what CI builds and tests with. The test suite uses JUnit 6, which
+   needs Java 17 or newer, so an older JDK cannot run `mvn test`. The CLI itself
+   is compiled for Java 11 (`maven.compiler.source` in `java/pom.xml`), which is
+   the runtime minimum the README gives users.
 
    Node 24 and pnpm 11.21.0 are what CI builds against. Enabling Corepack once
    picks the pnpm version up from the `packageManager` field, so there is no

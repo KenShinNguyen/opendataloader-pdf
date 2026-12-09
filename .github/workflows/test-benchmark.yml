@@ -11,6 +11,7 @@ on:
       - 'verification/**'
       - 'samples/**'
       - 'schema.json'
+      - 'package.json'
       - '.github/workflows/**'
   workflow_dispatch:
 
