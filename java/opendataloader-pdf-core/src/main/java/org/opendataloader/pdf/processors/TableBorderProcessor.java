@@ -28,18 +28,23 @@ import org.verapdf.wcag.algorithms.semanticalgorithms.utils.NodeUtils;
 import org.verapdf.wcag.algorithms.semanticalgorithms.utils.TextChunkUtils;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
+import java.util.regex.Pattern;
 
 public class TableBorderProcessor {
 
     private static final double LINE_ART_PERCENT = 0.9;
     /** A ruled grid whose rows are all lower than this cannot hold a line of text. */
     private static final double MIN_TEXT_ROW_HEIGHT = 9.0;
+    /** A table of contents has at least this many entries with page numbers. */
+    private static final int MIN_CONTENTS_ENTRIES = 3;
+    private static final Pattern PAGE_NUMBER = Pattern.compile("\\d{1,4}");
     private static final double NEIGHBOUR_TABLE_EPSILON = 0.2;
 
     /**
@@ -139,13 +144,73 @@ public class TableBorderProcessor {
         }
         List<TableBorder> ornaments = new ArrayList<>();
         for (TableBorder table : tables) {
-            if (isOrnamentGrid(table, contents)) {
+            if (isOrnamentGrid(table, contents) || isContentsList(table, contents)) {
                 ornaments.add(table);
             }
         }
         for (TableBorder ornament : ornaments) {
             StaticContainers.getTableBordersCollection().removeTableBorder(ornament, pageNumber);
         }
+    }
+
+    /**
+     * A table of contents laid out in columns: a column of entries and a last column of
+     * page numbers that never decrease down the page. It is a list, not a table, and is
+     * left to text processing as lines of entries.
+     */
+    static boolean isContentsList(TableBorder table, List<IObject> contents) {
+        int columnCount = table.getNumberOfColumns();
+        if (columnCount < 2 || table.getNumberOfRows() < MIN_CONTENTS_ENTRIES) {
+            return false;
+        }
+        double numbersLeftX = table.getLeftX(columnCount - 1);
+        double numbersRightX = table.getRightX(columnCount - 1);
+        List<TextChunk> numbers = new ArrayList<>();
+        int entries = 0;
+        int textEntries = 0;
+        BoundingBox box = table.getBoundingBox();
+        for (IObject content : contents) {
+            if (!(content instanceof TextChunk)) {
+                continue;
+            }
+            TextChunk chunk = (TextChunk) content;
+            if (chunk.isWhiteSpaceChunk() || chunk.getCenterY() < box.getBottomY() || chunk.getCenterY() > box.getTopY()
+                    || chunk.getRightX() < box.getLeftX() || chunk.getLeftX() > box.getRightX()) {
+                continue;
+            }
+            TextChunk numberPart = TextChunkUtils.getTextChunkPartForRange(chunk, numbersLeftX, numbersRightX, true);
+            if (numberPart != null && !numberPart.isEmpty() && !numberPart.isWhiteSpaceChunk()) {
+                numbers.add(numberPart);
+            }
+            TextChunk entryPart = TextChunkUtils.getTextChunkPartForRange(chunk, box.getLeftX(), numbersLeftX, true);
+            if (entryPart != null && !entryPart.isEmpty() && !entryPart.isWhiteSpaceChunk()) {
+                entries++;
+                if (entryPart.getValue().chars().anyMatch(Character::isLetter)) {
+                    textEntries++;
+                }
+            }
+        }
+        if (2 * textEntries < entries) {
+            return false;
+        }
+        numbers.sort(Comparator.comparingDouble(TextChunk::getCenterY).reversed()
+            .thenComparingDouble(TextChunk::getLeftX));
+        int count = 0;
+        int previous = Integer.MIN_VALUE;
+        for (TextChunk number : numbers) {
+            for (String token : number.getValue().trim().split("\\s+")) {
+                if (!PAGE_NUMBER.matcher(token).matches()) {
+                    return false;
+                }
+                int page = Integer.parseInt(token);
+                if (page < previous) {
+                    return false;
+                }
+                previous = page;
+                count++;
+            }
+        }
+        return count >= MIN_CONTENTS_ENTRIES;
     }
 
     private static boolean isOrnamentGrid(TableBorder table, List<IObject> contents) {
