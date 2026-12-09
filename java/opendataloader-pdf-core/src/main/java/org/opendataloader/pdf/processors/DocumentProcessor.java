@@ -375,6 +375,9 @@ public class DocumentProcessor {
             if (structured && config.isClusterTableMethod()) {
                 new ClusterTableProcessor().processTables(contents);
             }
+            if (structured) {
+                new AlignedGridTableProcessor().processTables(contents);
+            }
 
             // Loop 2: TableBorder + TextLine per-page
             pool.submit(() ->
