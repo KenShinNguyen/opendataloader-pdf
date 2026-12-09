@@ -33,6 +33,7 @@ import org.verapdf.wcag.algorithms.entities.lists.ListItem;
 import org.verapdf.wcag.algorithms.entities.lists.PDFList;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorder;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderCell;
+import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderRow;
 import org.verapdf.wcag.algorithms.entities.text.TextStyle;
 import org.verapdf.wcag.algorithms.semanticalgorithms.utils.NodeUtils;
 
@@ -65,6 +66,12 @@ public class HeadingProcessor {
     /** How many times the body size a node must be to count as display type. */
     private static final double DISPLAY_FONT_SIZE_RATIO = 1.5;
     private static final long MIN_DISPLAY_LETTERS = 2;
+    /** A body-style page title stands at least this many font sizes above the text below it. */
+    private static final double PAGE_TITLE_GAP_RATIO = 1.5;
+    private static final double PAGE_TITLE_ALIGN_TOLERANCE = 2.0;
+    private static final int PAGE_TITLE_MAX_WORDS = 8;
+    /** Words this long or longer must be capitalised in a title ("vs.", "of" need not). */
+    private static final int PAGE_TITLE_MIN_CAPITALIZED_LENGTH = 4;
 
     /** A gap between words wider than this many font sizes separates table cells. */
     private static final double TABLE_CELL_GAP_RATIO = 3.0;
@@ -81,6 +88,9 @@ public class HeadingProcessor {
         Map<SemanticTextNode, PDFList> textNodeToListMap = new HashMap<>();
         for (IObject content : contents) {
             processContent(textNodes, content, textNodeStatistics, textNodeToListMap);
+        }
+        if (!isTableCell && textNodeStatistics.getFontSizeSampleCount() < MIN_RELIABLE_FONT_SIZE_SAMPLES) {
+            addTableText(contents, textNodeStatistics);
         }
 
         int textNodesCount = textNodes.size();
@@ -103,7 +113,7 @@ public class HeadingProcessor {
                 probability += BULLETED_HEADING_PROBABILITY;
             }
             if ((probability > HEADING_PROBABILITY || isDisplaySize(textNode, textNodeStatistics)
-                    || isContentsTitle(textNode))
+                    || isContentsTitle(textNode) || (index == 0 && isPageTitle(textNode, nextNode, textNodeStatistics)))
                 && textNode.getSemanticType() != SemanticType.LIST
                 && !isBodyText(textNode, textNodeStatistics) && !isDropCap(textNode, nextNode)
                 && (hasLetters(textNode) || isDisplayNumber(textNode, textNodeStatistics))
@@ -121,6 +131,60 @@ public class HeadingProcessor {
             }
         }
         setHeadings(contents);
+    }
+
+    /**
+     * Whether the first node of a page is a title set in the body style: a single
+     * title-case line, standing apart above a paragraph that starts at its left edge.
+     * Without size or weight to go by, the page position, the wording and the gap
+     * below are what make it a heading ("Print vs. Digital" above the section text).
+     */
+    static boolean isPageTitle(SemanticTextNode textNode, SemanticTextNode nextNode, TextNodeStatistics statistics) {
+        if (nextNode == null || textNode.getLinesNumber() != 1 || nextNode.getLinesNumber() < 2
+            || nextNode.getSemanticType() == SemanticType.HEADING) {
+            return false;
+        }
+        double fontSize = textNode.getFontSize();
+        double dominantFontSize = statistics.getDominantFontSize();
+        if (fontSize <= 0.0 || fontSize + FONT_SIZE_TOLERANCE < dominantFontSize
+            || fontSize + FONT_SIZE_TOLERANCE < nextNode.getFontSize()) {
+            return false;
+        }
+        double gap = textNode.getBottomY() - nextNode.getTopY();
+        if (gap < PAGE_TITLE_GAP_RATIO * fontSize
+            || Math.abs(textNode.getLeftX() - nextNode.getLeftX()) > PAGE_TITLE_ALIGN_TOLERANCE) {
+            return false;
+        }
+        return isTitleCase(textNode.getValue());
+    }
+
+    /** A short phrase whose longer words all start with a capital, ending without punctuation. */
+    static boolean isTitleCase(String text) {
+        if (text == null) {
+            return false;
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty() || !Character.isUpperCase(trimmed.codePointAt(0))
+            || ".,;:!?".indexOf(trimmed.charAt(trimmed.length() - 1)) >= 0) {
+            return false;
+        }
+        String[] words = trimmed.split("\\s+");
+        if (words.length > PAGE_TITLE_MAX_WORDS) {
+            return false;
+        }
+        int capitalized = 0;
+        for (String word : words) {
+            if (word.chars().anyMatch(Character::isDigit)) {
+                return false;
+            }
+            if (word.length() >= PAGE_TITLE_MIN_CAPITALIZED_LENGTH) {
+                if (!Character.isUpperCase(word.codePointAt(0))) {
+                    return false;
+                }
+                capitalized++;
+            }
+        }
+        return capitalized > 0;
     }
 
     /**
@@ -324,6 +388,35 @@ public class HeadingProcessor {
             }
         }
         return textNodes;
+    }
+
+    /**
+     * Adds the text of the page's tables to its statistics. Table text is never a page
+     * heading, but on a page that is mostly a table (a slide: a title and a grid) it is
+     * the body style; without it the title's own size is the most common one and the
+     * title no longer stands out. Only used when the text outside tables is too little
+     * to tell the body style on its own: elsewhere, small table text would make the
+     * body paragraphs look large.
+     */
+    private static void addTableText(List<IObject> contents, TextNodeStatistics textNodeStatistics) {
+        for (IObject content : contents) {
+            if (!(content instanceof TableBorder) || ((TableBorder) content).isTextBlock()) {
+                continue;
+            }
+            Set<TableBorderCell> seen = new HashSet<>();
+            for (TableBorderRow row : ((TableBorder) content).getRows()) {
+                for (TableBorderCell cell : row.getCells()) {
+                    if (cell == null || !seen.add(cell)) {
+                        continue;
+                    }
+                    for (SemanticTextNode cellTextNode : getTextNodesFromContents(cell.getContents())) {
+                        if (!cellTextNode.isSpaceNode()) {
+                            textNodeStatistics.addTextNode(cellTextNode);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private static void processContent(List<SemanticTextNode> textNodes, IObject content, TextNodeStatistics textNodeStatistics,

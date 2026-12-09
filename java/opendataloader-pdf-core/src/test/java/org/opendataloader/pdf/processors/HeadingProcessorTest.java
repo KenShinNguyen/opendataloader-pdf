@@ -246,4 +246,57 @@ public class HeadingProcessorTest {
         assertThat(HeadingProcessor.isTableRow(row)).isTrue();
         assertThat(HeadingProcessor.isTableRow(textNodeOfSize("Key Functions by Main Service Flow", 17.0))).isFalse();
     }
+
+    private static TextLine bodyLine(String text, double top) {
+        return new TextLine(new TextChunk(new BoundingBox(0, 54.0, top - 11.5, 558.0, top),
+            text, "Montserrat-Regular", 11.5, 400, 0, top - 9.0, new double[]{0.0}, null, 0));
+    }
+
+    /** A page opening with a one-line title in the body style, well above a paragraph (doc 107). */
+    private static List<IObject> pageWithTitle(String title, double paragraphTop) {
+        StaticContainers.setKeepLineBreaks(false);
+        List<IObject> contents = new ArrayList<>();
+        SemanticParagraph heading = new SemanticParagraph();
+        heading.add(bodyLine(title, 724.0));
+        contents.add(heading);
+        SemanticParagraph paragraph = new SemanticParagraph();
+        paragraph.add(bodyLine("Why do some researchers abhor digital and favor print, or vice-versa? The classic print",
+            paragraphTop));
+        paragraph.add(bodyLine("vs. digital debate was necessary for us to understand readers' preferences.",
+            paragraphTop - 17.0));
+        contents.add(paragraph);
+        return contents;
+    }
+
+    @Test
+    public void aBodyStyledTitleAboveAParagraphIsAHeading() {
+        StaticContainers.setIsDataLoader(true);
+        StaticLayoutContainers.setHeadings(new ArrayList<>());
+        List<IObject> contents = pageWithTitle("Print vs. Digital", 692.0);
+
+        HeadingProcessor.processHeadings(contents, false);
+
+        assertThat(contents.get(0)).isInstanceOf(SemanticHeading.class);
+    }
+
+    @Test
+    public void aBodyStyledLineCloseToTheParagraphIsNotAHeading() {
+        StaticContainers.setIsDataLoader(true);
+        StaticLayoutContainers.setHeadings(new ArrayList<>());
+        List<IObject> contents = pageWithTitle("Print vs. Digital", 707.0);
+
+        HeadingProcessor.processHeadings(contents, false);
+
+        assertThat(contents.get(0)).isNotInstanceOf(SemanticHeading.class);
+    }
+
+    @Test
+    public void isTitleCaseNeedsCapitalisedWordsAndNoClosingPunctuation() {
+        assertThat(HeadingProcessor.isTitleCase("Print vs. Digital")).isTrue();
+        assertThat(HeadingProcessor.isTitleCase("Results of the Survey")).isTrue();
+        assertThat(HeadingProcessor.isTitleCase("Print versus digital")).isFalse();
+        assertThat(HeadingProcessor.isTitleCase("See Figure 3")).isFalse();
+        assertThat(HeadingProcessor.isTitleCase("Notes:")).isFalse();
+        assertThat(HeadingProcessor.isTitleCase("This Line Has Far Too Many Words To Be A Title")).isFalse();
+    }
 }
