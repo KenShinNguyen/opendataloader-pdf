@@ -278,4 +278,123 @@ class RuledTableProcessorTest {
 
         assertEquals(1, table.getCell(0, 1).getColSpan());
     }
+
+    private static void cells(List<IObject> contents, double[] columns, double baseline, String... values) {
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] != null) {
+                contents.add(text(values[i], columns[i], baseline));
+            }
+        }
+    }
+
+    /**
+     * A booktabs table whose top header ("Datasets") heads two cmidrule-marked groups
+     * without a rule of its own, and whose row label column has a single header label.
+     */
+    @Test
+    void loneHeaderSpansColumnGroupsAndLabelSpansHeaderRows() {
+        double[] columns = {105, 170, 230, 290, 350};
+        List<IObject> contents = new ArrayList<>();
+        contents.add(rule(720));
+        cells(contents, columns, 705, null, null, "Datasets", null, null);
+        cells(contents, columns, 685, "Name", "Instr", null, "Align", null);
+        contents.add(new LineChunk(0, 165, 678, 280, 678, 0.5));
+        contents.add(new LineChunk(0, 300, 678, 398, 678, 0.5));
+        cells(contents, columns, 665, null, "A", "B", "C", "D");
+        contents.add(rule(658));
+        cells(contents, columns, 645, "Alpha", "1", "2", "3", "4");
+        cells(contents, columns, 630, "Beta", "5", "6", "7", "8");
+        contents.add(rule(620));
+
+        TableBorder table = RuledTableProcessor.detectTables(contents).get(0);
+
+        assertEquals(5, table.getNumberOfColumns());
+        TableBorderCell top = table.getCell(0, 1);
+        assertEquals(4, top.getColSpan());
+        assertEquals(2, table.getCell(1, 1).getColSpan());
+        TableBorderCell label = table.getCell(0, 0);
+        assertEquals(3, label.getRowSpan());
+        assertTrue(table.getCell(2, 0) == label, "the label covers the header rows");
+        assertEquals(1, table.getCell(3, 0).getRowSpan());
+    }
+
+    /**
+     * Inner rules only: full-width rules under the header and between the rows,
+     * column lines between the columns, no outer frame (doc 182 of the benchmark).
+     */
+    private static List<IObject> openGrid(boolean withColumnLines) {
+        List<IObject> contents = new ArrayList<>();
+        row(contents, 705, null, "OCR", "Search");
+        contents.add(rule(698));
+        row(contents, 685, "Pack", "Reads", "Finds");
+        contents.add(rule(675));
+        row(contents, 662, "Use", "Forms", "Docs");
+        if (withColumnLines) {
+            contents.add(new LineChunk(0, 205, 698, 205, 650, 0.5));
+            contents.add(new LineChunk(0, 305, 698, 305, 650, 0.5));
+        }
+        return contents;
+    }
+
+    @Test
+    void detectsOpenGrid() {
+        List<TableBorder> tables = RuledTableProcessor.detectTables(openGrid(true));
+
+        assertEquals(1, tables.size());
+        TableBorder table = tables.get(0);
+        assertEquals(3, table.getNumberOfRows());
+        assertEquals(3, table.getNumberOfColumns());
+        assertTrue(table.getTopY() > 713, "the header row above the first rule is part of the table");
+        assertEquals(650, table.getBottomY(), 0.01);
+    }
+
+    @Test
+    void openGridNeedsColumnLines() {
+        for (TableBorder table : RuledTableProcessor.detectTables(openGrid(false))) {
+            assertTrue(table.getTopY() < 699, "without column lines only the ruled rows can form a table");
+        }
+    }
+
+    /** A filled text box around a cell's text, as slide software draws one. */
+    private static LineChunk box(double left, double right, double top, double bottom) {
+        double height = top - bottom;
+        return new LineChunk(0, left + height / 2, (top + bottom) / 2, right - height / 2, (top + bottom) / 2, height);
+    }
+
+    private static void boxRow(List<IObject> contents, double top, String... values) {
+        for (int i = 0; i < values.length; i++) {
+            contents.add(box(COLUMNS[i] - 5, COLUMNS[i] + 80, top, top - 12));
+            contents.add(text(values[i], COLUMNS[i], top - 9));
+        }
+    }
+
+    @Test
+    void detectsTextBoxGrid() {
+        List<IObject> contents = new ArrayList<>();
+        boxRow(contents, 700, "Stage", "Function", "Benefit");
+        boxRow(contents, 680, "Create", "Projects", "Speed");
+        boxRow(contents, 660, "Label", "Data", "Quality");
+        boxRow(contents, 640, "Deploy", "Endpoints", "Uptime");
+
+        TableBorder table = RuledTableProcessor.detectBoxGrid(contents);
+
+        assertTrue(table != null);
+        assertEquals(4, table.getNumberOfRows());
+        assertEquals(3, table.getNumberOfColumns());
+    }
+
+    @Test
+    void staggeredTextBoxesAreNotAGrid() {
+        // three columns of equal boxes, as in a magazine layout, but no row lines up
+        List<IObject> contents = new ArrayList<>();
+        for (int i = 0; i < COLUMNS.length; i++) {
+            for (int j = 0; j < 3; j++) {
+                double top = 700 - 30 * j - 9 * i;
+                contents.add(box(COLUMNS[i] - 5, COLUMNS[i] + 80, top, top - 24));
+                contents.add(text("Story", COLUMNS[i], top - 9));
+            }
+        }
+
+        assertTrue(RuledTableProcessor.detectBoxGrid(contents) == null);
+    }
 }
