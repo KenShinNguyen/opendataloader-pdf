@@ -75,6 +75,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+          # Reuse ~/.m2 between runs: a cold build fetches hundreds of artifacts
+          # and Maven Central answers bursts with 429, failing the job.
+          cache: 'maven'
 
       - name: Setup Python
         uses: actions/setup-python@v6
