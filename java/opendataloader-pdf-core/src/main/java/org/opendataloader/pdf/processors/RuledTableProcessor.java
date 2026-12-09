@@ -74,6 +74,17 @@ public class RuledTableProcessor extends AbstractTableProcessor {
     private static final double MAX_BAND_THICKNESS = 40.0;
     /** Zebra bands are at most this many band heights apart (one plain row between). */
     private static final double MAX_BAND_GAP_RATIO = 1.5;
+    /** A header line further above a grid's first rule than this many line heights is not part of it. */
+    private static final double OPEN_HEADER_GAP_RATIO = 1.5;
+    /** Text boxes of a box grid: taller than a rule, at most this tall, at least this wide. */
+    private static final double MAX_BOX_HEIGHT = 120.0;
+    private static final double MIN_BOX_WIDTH = 30.0;
+    /** Boxes of one box-grid column share their left and right edges within this distance. */
+    private static final double BOX_EDGE_EPSILON = 0.5;
+    private static final int MIN_BOX_COLUMNS = 3;
+    private static final int MIN_BOX_ROWS = 3;
+    /** Rows at the top of a table that may hold column-group headers. */
+    private static final int MAX_HEADER_ROWS = 4;
 
     @Override
     protected List<List<TableBorder>> getTables(List<List<IObject>> contents, List<Integer> pageNumbers) {
@@ -95,6 +106,11 @@ public class RuledTableProcessor extends AbstractTableProcessor {
         List<Rule> rules = collectRules(contents, bands);
         List<TableBorder> result = new ArrayList<>();
         boolean[] used = new boolean[rules.size()];
+        result.addAll(detectOpenGrids(contents, rules, used));
+        TableBorder boxGrid = detectBoxGrid(contents);
+        if (boxGrid != null) {
+            result.add(boxGrid);
+        }
         // rules are sorted top to bottom (descending y)
         for (int start = 0; start < rules.size(); start++) {
             if (used[start]) {
@@ -139,6 +155,390 @@ public class RuledTableProcessor extends AbstractTableProcessor {
             }
         }
         return result;
+    }
+
+    /**
+     * Tables drawn with inner rules only: full-width rules between the rows and
+     * vertical lines between the columns, but no outer frame (a "tic-tac-toe" grid,
+     * common in slides and brochures). The header row sits above the first rule and
+     * the last row below the last one, so their extent comes from the column lines
+     * or, where these stop at the rules, from the text lines that fit the columns.
+     */
+    static List<TableBorder> detectOpenGrids(List<IObject> contents, List<Rule> rules, boolean[] used) {
+        List<TableBorder> result = new ArrayList<>();
+        List<double[]> verticals = verticalRules(contents);
+        if (verticals.size() < 2) {
+            return result;
+        }
+        for (int start = 0; start < rules.size(); start++) {
+            if (used[start]) {
+                continue;
+            }
+            Rule top = rules.get(start);
+            List<Integer> group = new ArrayList<>();
+            group.add(start);
+            for (int next = start + 1; next < rules.size(); next++) {
+                if (!used[next] && top.hasSameEnds(rules.get(next))) {
+                    group.add(next);
+                }
+            }
+            if (group.size() < 2) {
+                continue;
+            }
+            Rule last = rules.get(group.get(group.size() - 1));
+            TableBorder table = buildOpenGrid(contents, rules, group, verticals, top, last);
+            if (table != null) {
+                for (int index : group) {
+                    used[index] = true;
+                }
+                result.add(table);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * A table laid out as text boxes (slides exported to PDF): every cell is a filled
+     * box around its text, and the boxes of one column share their left and right
+     * edges exactly. The grid lines, if any, are part of a picture behind the boxes.
+     * Rows are split where a horizontal gutter crosses all columns but at most one (a
+     * cell spanning rows); a box crossing such gutters spans those rows.
+     *
+     * @return the table, or null when the page has no such grid
+     */
+    static TableBorder detectBoxGrid(List<IObject> contents) {
+        List<double[]> boxes = new ArrayList<>();
+        Integer pageNumber = null;
+        for (IObject content : contents) {
+            if (content instanceof LineChunk && ((LineChunk) content).isHorizontalLine()) {
+                double height = content.getTopY() - content.getBottomY();
+                double width = content.getRightX() - content.getLeftX();
+                if (height > MAX_RULE_THICKNESS && height <= MAX_BOX_HEIGHT && width >= MIN_BOX_WIDTH
+                    && holdsText(contents, content)) {
+                    // left, right, top, bottom
+                    boxes.add(new double[]{content.getLeftX(), content.getRightX(), content.getTopY(),
+                        content.getBottomY()});
+                    pageNumber = content.getPageNumber();
+                }
+            }
+        }
+        // columns: box edges shared by at least MIN_BOX_ROWS boxes
+        List<List<double[]>> columns = new ArrayList<>();
+        for (double[] box : boxes) {
+            List<double[]> column = null;
+            for (List<double[]> candidate : columns) {
+                double[] first = candidate.get(0);
+                if (Math.abs(first[0] - box[0]) <= BOX_EDGE_EPSILON && Math.abs(first[1] - box[1]) <= BOX_EDGE_EPSILON) {
+                    column = candidate;
+                    break;
+                }
+            }
+            if (column == null) {
+                column = new ArrayList<>();
+                columns.add(column);
+            }
+            boolean duplicate = false;
+            for (double[] other : column) {
+                duplicate |= Math.abs(other[2] - box[2]) <= SAME_Y_EPSILON && Math.abs(other[3] - box[3]) <= SAME_Y_EPSILON;
+            }
+            if (!duplicate) {
+                column.add(box);
+            }
+        }
+        columns.removeIf(column -> column.size() < MIN_BOX_ROWS);
+        columns.sort(Comparator.comparingDouble(column -> column.get(0)[0]));
+        for (int index = 1; index < columns.size(); index++) {
+            if (columns.get(index).get(0)[0] < columns.get(index - 1).get(0)[1]) {
+                return null;
+            }
+        }
+        if (columns.size() < MIN_BOX_COLUMNS) {
+            return null;
+        }
+        double top = Double.NEGATIVE_INFINITY;
+        double bottom = Double.POSITIVE_INFINITY;
+        for (List<double[]> column : columns) {
+            for (double[] box : column) {
+                top = Math.max(top, box[2]);
+                bottom = Math.min(bottom, box[3]);
+            }
+        }
+        // gutters: runs of y where all columns but at most one are free
+        int columnCount = columns.size();
+        List<Double> rowLines = new ArrayList<>();
+        rowLines.add(top + SAME_Y_EPSILON);
+        List<Double> ys = new ArrayList<>();
+        List<Integer> freeCounts = new ArrayList<>();
+        for (double y = top - GRID_STEP; y > bottom; y -= GRID_STEP) {
+            int free = 0;
+            for (List<double[]> column : columns) {
+                boolean covered = false;
+                for (double[] box : column) {
+                    covered |= y < box[2] && y > box[3];
+                }
+                if (!covered) {
+                    free++;
+                }
+            }
+            ys.add(y);
+            freeCounts.add(free);
+        }
+        // within each gutter, the row line goes in the middle of its longest stretch
+        // with the most free columns
+        int fullGutters = 0;
+        for (int start = 0; start < ys.size(); ) {
+            if (freeCounts.get(start) < columnCount - 1) {
+                start++;
+                continue;
+            }
+            int end = start;
+            int most = 0;
+            while (end < ys.size() && freeCounts.get(end) >= columnCount - 1) {
+                most = Math.max(most, freeCounts.get(end));
+                end++;
+            }
+            int bestStart = start;
+            int bestLength = 0;
+            for (int index = start; index < end; ) {
+                if (freeCounts.get(index) != most) {
+                    index++;
+                    continue;
+                }
+                int stretchEnd = index;
+                while (stretchEnd < end && freeCounts.get(stretchEnd) == most) {
+                    stretchEnd++;
+                }
+                if (stretchEnd - index > bestLength) {
+                    bestStart = index;
+                    bestLength = stretchEnd - index;
+                }
+                index = stretchEnd;
+            }
+            rowLines.add((ys.get(bestStart) + ys.get(bestStart + bestLength - 1)) / 2);
+            if (most == columnCount) {
+                fullGutters++;
+            }
+            start = end;
+        }
+        rowLines.add(bottom - SAME_Y_EPSILON);
+        int rowCount = rowLines.size() - 1;
+        if (rowCount < MIN_BOX_ROWS || fullGutters < MIN_BOX_ROWS - 1) {
+            return null;
+        }
+        double left = columns.get(0).get(0)[0] - SAME_Y_EPSILON;
+        double right = columns.get(columnCount - 1).get(0)[1] + SAME_Y_EPSILON;
+        double[] columnEdges = new double[columnCount + 1];
+        columnEdges[0] = left;
+        for (int index = 1; index < columnCount; index++) {
+            columnEdges[index] = (columns.get(index - 1).get(0)[1] + columns.get(index).get(0)[0]) / 2;
+        }
+        columnEdges[columnCount] = right;
+        // per column, the last row a box starting in a row spans to
+        int[][] rowSpanEnd = new int[rowCount][columnCount];
+        for (int row = 0; row < rowCount; row++) {
+            for (int column = 0; column < columnCount; column++) {
+                rowSpanEnd[row][column] = row;
+            }
+        }
+        for (int column = 0; column < columnCount; column++) {
+            for (double[] box : columns.get(column)) {
+                int first = -1;
+                int last = -1;
+                for (int row = 0; row < rowCount; row++) {
+                    double rowHeight = rowLines.get(row) - rowLines.get(row + 1);
+                    double overlap = Math.min(box[2], rowLines.get(row)) - Math.max(box[3], rowLines.get(row + 1));
+                    if (overlap > rowHeight / 2) {
+                        if (first < 0) {
+                            first = row;
+                        }
+                        last = row;
+                    }
+                }
+                if (first >= 0) {
+                    rowSpanEnd[first][column] = Math.max(rowSpanEnd[first][column], last);
+                }
+            }
+        }
+        TableBorder table = new TableBorder(rowCount, columnCount);
+        table.setBoundingBox(new BoundingBox(pageNumber, left, rowLines.get(rowCount), right, rowLines.get(0)));
+        for (int row = 0; row < rowCount; row++) {
+            TableBorderRow tableRow = new TableBorderRow(row, columnCount, 0L);
+            tableRow.setBoundingBox(new BoundingBox(pageNumber, left, rowLines.get(row + 1), right, rowLines.get(row)));
+            table.getRows()[row] = tableRow;
+        }
+        for (int row = 0; row < rowCount; row++) {
+            for (int column = 0; column < columnCount; column++) {
+                if (table.getRows()[row].getCells()[column] != null) {
+                    continue;
+                }
+                int lastRow = rowSpanEnd[row][column];
+                TableBorderCell cell = new TableBorderCell(row, column, lastRow - row + 1, 1, 0L);
+                cell.setSemanticType(row == 0 ? SemanticType.TABLE_HEADER : SemanticType.TABLE_CELL);
+                cell.setBoundingBox(new BoundingBox(pageNumber, columnEdges[column], rowLines.get(lastRow + 1),
+                    columnEdges[column + 1], rowLines.get(row)));
+                for (int covered = row; covered <= lastRow; covered++) {
+                    table.getRows()[covered].getCells()[column] = cell;
+                }
+            }
+        }
+        table.calculateCoordinatesUsingBoundingBoxesOfRowsAndColumns();
+        return table;
+    }
+
+    /** Whether some text chunk's centre lies inside the box. */
+    private static boolean holdsText(List<IObject> contents, IObject box) {
+        for (IObject content : contents) {
+            if (content instanceof TextChunk && !((TextChunk) content).isWhiteSpaceChunk()) {
+                double centerX = (content.getLeftX() + content.getRightX()) / 2;
+                double centerY = (content.getTopY() + content.getBottomY()) / 2;
+                if (centerX > box.getLeftX() && centerX < box.getRightX()
+                    && centerY < box.getTopY() && centerY > box.getBottomY()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Thin vertical lines as {x, top, bottom}. */
+    private static List<double[]> verticalRules(List<IObject> contents) {
+        List<double[]> verticals = new ArrayList<>();
+        for (IObject content : contents) {
+            if (content instanceof LineChunk) {
+                LineChunk line = (LineChunk) content;
+                if (line.isVerticalLine() && line.getWidth() <= MAX_RULE_THICKNESS) {
+                    verticals.add(new double[]{(line.getStartX() + line.getEndX()) / 2,
+                        Math.max(line.getStartY(), line.getEndY()), Math.min(line.getStartY(), line.getEndY())});
+                }
+            }
+        }
+        return verticals;
+    }
+
+    private static TableBorder buildOpenGrid(List<IObject> contents, List<Rule> rules, List<Integer> group,
+                                             List<double[]> verticals, Rule top, Rule last) {
+        double left = top.left;
+        double right = top.right;
+        // column lines: strictly inside the rules, crossing all of them
+        List<double[]> dividers = new ArrayList<>();
+        for (double[] vertical : verticals) {
+            if (vertical[0] > left + FRAME_END_EPSILON && vertical[0] < right - FRAME_END_EPSILON
+                && vertical[1] >= top.y - FRAME_END_EPSILON && vertical[2] <= last.y + FRAME_END_EPSILON) {
+                dividers.add(vertical);
+            }
+        }
+        dividers.sort(Comparator.comparingDouble(v -> v[0]));
+        List<Double> columnLines = new ArrayList<>();
+        double upper = top.y;
+        double lower = last.y;
+        for (double[] divider : dividers) {
+            if (columnLines.isEmpty() || divider[0] - columnLines.get(columnLines.size() - 1) > MIN_COLUMN_GAP) {
+                columnLines.add(divider[0]);
+            }
+            upper = Math.max(upper, divider[1]);
+            lower = Math.min(lower, divider[2]);
+        }
+        if (columnLines.size() < 2) {
+            return null;
+        }
+        double[] columnEdges = new double[columnLines.size() + 2];
+        columnEdges[0] = left;
+        for (int i = 0; i < columnLines.size(); i++) {
+            columnEdges[i + 1] = columnLines.get(i);
+        }
+        columnEdges[columnEdges.length - 1] = right;
+        if (upper - top.y <= FRAME_END_EPSILON) {
+            upper = headerTop(contents, top.y, left, right, columnEdges);
+        }
+        List<Double> rowLines = new ArrayList<>();
+        rowLines.add(upper);
+        for (int index : group) {
+            double y = rules.get(index).y;
+            if (y < rowLines.get(rowLines.size() - 1) - FRAME_END_EPSILON && y > lower + FRAME_END_EPSILON) {
+                rowLines.add(y);
+            }
+        }
+        rowLines.add(lower);
+        int rowCount = rowLines.size() - 1;
+        int columnCount = columnEdges.length - 1;
+        if (rowCount < 2 || containsGraphics(contents, upper, lower, left, right, List.of(), true)) {
+            return null;
+        }
+        // every row and every column holds text
+        boolean[] rowFilled = new boolean[rowCount];
+        boolean[] columnFilled = new boolean[columnCount];
+        for (IObject content : contents) {
+            if (!(content instanceof TextChunk) || ((TextChunk) content).isWhiteSpaceChunk()) {
+                continue;
+            }
+            double centerX = (content.getLeftX() + content.getRightX()) / 2;
+            double centerY = (content.getTopY() + content.getBottomY()) / 2;
+            if (centerX <= left || centerX >= right || centerY >= upper || centerY <= lower) {
+                continue;
+            }
+            for (int row = 0; row < rowCount; row++) {
+                if (centerY < rowLines.get(row) && centerY > rowLines.get(row + 1)) {
+                    rowFilled[row] = true;
+                }
+            }
+            columnFilled[columnAt(centerX, columnEdges)] = true;
+        }
+        for (boolean filled : rowFilled) {
+            if (!filled) {
+                return null;
+            }
+        }
+        for (boolean filled : columnFilled) {
+            if (!filled) {
+                return null;
+            }
+        }
+        Integer pageNumber = top.pageNumber;
+        TableBorder table = new TableBorder(rowCount, columnCount);
+        table.setBoundingBox(new BoundingBox(pageNumber, left, lower, right, upper));
+        for (int rowNumber = 0; rowNumber < rowCount; rowNumber++) {
+            double rowTop = rowLines.get(rowNumber);
+            double rowBottom = rowLines.get(rowNumber + 1);
+            TableBorderRow row = new TableBorderRow(rowNumber, columnCount, 0L);
+            row.setBoundingBox(new BoundingBox(pageNumber, left, rowBottom, right, rowTop));
+            table.getRows()[rowNumber] = row;
+            for (int columnNumber = 0; columnNumber < columnCount; columnNumber++) {
+                TableBorderCell cell = new TableBorderCell(rowNumber, columnNumber, 1, 1, 0L);
+                cell.setSemanticType(rowNumber == 0 ? SemanticType.TABLE_HEADER : SemanticType.TABLE_CELL);
+                cell.setBoundingBox(new BoundingBox(pageNumber, columnEdges[columnNumber], rowBottom,
+                    columnEdges[columnNumber + 1], rowTop));
+                row.getCells()[columnNumber] = cell;
+            }
+        }
+        table.calculateCoordinatesUsingBoundingBoxesOfRowsAndColumns();
+        return table;
+    }
+
+    /**
+     * Top of the header row above a grid's first rule: the text lines just above the
+     * rule whose cells each stay inside one column, with at least two of them.
+     */
+    private static double headerTop(List<IObject> contents, double ruleY, double left, double right,
+                                    double[] columnEdges) {
+        List<Line> lines = collectLines(contents, ruleY + MAX_FRAME_GAP, ruleY, left, right);
+        double top = ruleY;
+        double bottom = ruleY;
+        for (int index = lines.size() - 1; index >= 0; index--) {
+            Line line = lines.get(index);
+            double height = line.top - line.bottom;
+            if (bottom - line.top > Math.max(height, 2 * SAME_Y_EPSILON) * OPEN_HEADER_GAP_RATIO
+                || line.segments.size() < 2) {
+                break;
+            }
+            for (double[] segment : line.segments) {
+                if (columnAt(segment[0], columnEdges) != columnAt(segment[1], columnEdges)) {
+                    return top;
+                }
+            }
+            top = line.top + SAME_Y_EPSILON;
+            bottom = line.bottom;
+        }
+        return top;
     }
 
     private static List<Rule> collectRules(List<IObject> contents, List<double[]> bands) {
@@ -299,6 +699,15 @@ public class RuledTableProcessor extends AbstractTableProcessor {
      */
     private static boolean containsGraphics(List<IObject> contents, double topY, double bottomY,
                                             double left, double right, List<double[]> bands) {
+        return containsGraphics(contents, topY, bottomY, left, right, bands, false);
+    }
+
+    /**
+     * @param columnLines whether thin vertical lines are the table's column dividers
+     */
+    private static boolean containsGraphics(List<IObject> contents, double topY, double bottomY,
+                                            double left, double right, List<double[]> bands,
+                                            boolean columnLines) {
         boolean striped = false;
         for (double[] band : bands) {
             if (band[2] <= topY + SAME_Y_EPSILON && band[3] >= bottomY - SAME_Y_EPSILON
@@ -328,7 +737,11 @@ public class RuledTableProcessor extends AbstractTableProcessor {
                 // dividers belong to the table.
                 boolean stripe = striped && (insideBand(content, bands)
                     || (!line.isHorizontalLine() && line.getWidth() <= MAX_RULE_THICKNESS));
-                graphic = !rule && !shading && !stripe;
+                boolean divider = columnLines && line.isVerticalLine() && line.getWidth() <= MAX_RULE_THICKNESS;
+                // a fill behind the whole grid is the slide or page background
+                boolean background = columnLines && content.getLeftX() <= left && content.getRightX() >= right
+                    && content.getTopY() >= topY && content.getBottomY() <= bottomY;
+                graphic = !rule && !shading && !stripe && !divider && !background;
             }
             if (!graphic) {
                 continue;
@@ -394,6 +807,20 @@ public class RuledTableProcessor extends AbstractTableProcessor {
 
         List<double[]> partialRules = partialRules(contents, top.y, bottom.y, left, right);
 
+        int[][] spanEnds = new int[rowCount][];
+        for (int rowNumber = 0; rowNumber < rowCount; rowNumber++) {
+            spanEnds[rowNumber] = columnSpans(lines.get(rowNumber), columnEdges);
+            double belowY = rowNumber + 1 < rowCount ? lines.get(rowNumber + 1).top : bottom.y;
+            groupHeaderSpans(lines.get(rowNumber), lines.get(rowNumber).bottom, belowY, partialRules,
+                columnEdges, spanEnds[rowNumber]);
+        }
+        boolean[][] filled = new boolean[rowCount][];
+        for (int rowNumber = 0; rowNumber < rowCount; rowNumber++) {
+            filled[rowNumber] = filledColumns(lines.get(rowNumber), columnEdges);
+        }
+        spanLoneHeadersOverGroups(spanEnds, filled);
+        int[] rowSpanEnd = headerRowSpans(spanEnds, filled);
+
         Integer pageNumber = top.pageNumber;
         TableBorder table = new TableBorder(rowCount, columnCount);
         table.setBoundingBox(new BoundingBox(pageNumber, left, bottom.y, right, top.y));
@@ -401,19 +828,26 @@ public class RuledTableProcessor extends AbstractTableProcessor {
             TableBorderRow row = new TableBorderRow(rowNumber, columnCount, 0L);
             row.setBoundingBox(new BoundingBox(pageNumber, left, rowEdges[rowNumber + 1], right, rowEdges[rowNumber]));
             table.getRows()[rowNumber] = row;
-            int[] spanEnd = columnSpans(lines.get(rowNumber), columnEdges);
-            double belowY = rowNumber + 1 < rowCount ? lines.get(rowNumber + 1).top : bottom.y;
-            groupHeaderSpans(lines.get(rowNumber), lines.get(rowNumber).bottom, belowY, partialRules,
-                columnEdges, spanEnd);
+        }
+        for (int rowNumber = 0; rowNumber < rowCount; rowNumber++) {
+            TableBorderRow row = table.getRows()[rowNumber];
+            int[] spanEnd = spanEnds[rowNumber];
             for (int columnNumber = 0; columnNumber < columnCount; ) {
                 int lastColumn = spanEnd[columnNumber];
-                TableBorderCell cell = new TableBorderCell(rowNumber, columnNumber, 1,
+                if (row.getCells()[columnNumber] != null) {
+                    columnNumber = lastColumn + 1;
+                    continue;
+                }
+                int lastRow = rowNumber == 0 && lastColumn == columnNumber ? rowSpanEnd[columnNumber] : rowNumber;
+                TableBorderCell cell = new TableBorderCell(rowNumber, columnNumber, lastRow - rowNumber + 1,
                     lastColumn - columnNumber + 1, 0L);
                 cell.setSemanticType(rowNumber == 0 ? SemanticType.TABLE_HEADER : SemanticType.TABLE_CELL);
                 cell.setBoundingBox(new BoundingBox(pageNumber, columnEdges[columnNumber],
-                    rowEdges[rowNumber + 1], columnEdges[lastColumn + 1], rowEdges[rowNumber]));
-                for (int covered = columnNumber; covered <= lastColumn; covered++) {
-                    row.getCells()[covered] = cell;
+                    rowEdges[lastRow + 1], columnEdges[lastColumn + 1], rowEdges[rowNumber]));
+                for (int coveredRow = rowNumber; coveredRow <= lastRow; coveredRow++) {
+                    for (int covered = columnNumber; covered <= lastColumn; covered++) {
+                        table.getRows()[coveredRow].getCells()[covered] = cell;
+                    }
                 }
                 columnNumber = lastColumn + 1;
             }
@@ -487,6 +921,105 @@ public class RuledTableProcessor extends AbstractTableProcessor {
                 spanEnd[column] = Math.max(spanEnd[column], last);
             }
         }
+    }
+
+    /**
+     * Which columns of a row hold text.
+     */
+    private static boolean[] filledColumns(Line line, double[] columnEdges) {
+        boolean[] filled = new boolean[columnEdges.length - 1];
+        for (double[] segment : line.segments) {
+            int first = columnAt(segment[0], columnEdges);
+            int last = columnAt(segment[1], columnEdges);
+            for (int column = first; column <= last; column++) {
+                filled[column] = true;
+            }
+        }
+        return filled;
+    }
+
+    private static boolean hasGroupSpan(int[] spanEnd) {
+        for (int column = 0; column < spanEnd.length; column++) {
+            if (spanEnd[column] > column) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A row holding a single header above a row of column groups ("Training Datasets"
+     * over "Instruction" and "Alignment") heads all of those groups, even when no rule
+     * underlines it: its cell spans from the first group to the last.
+     */
+    static void spanLoneHeadersOverGroups(int[][] spanEnds, boolean[][] filled) {
+        for (int row = 0; row + 1 < spanEnds.length; row++) {
+            int[] below = spanEnds[row + 1];
+            int first = -1;
+            int last = -1;
+            for (int column = 0; column < below.length; column++) {
+                if (below[column] > column && (column == 0 || below[column - 1] != below[column])) {
+                    if (first < 0) {
+                        first = column;
+                    }
+                    last = below[column];
+                }
+            }
+            if (first < 0 || hasGroupSpan(spanEnds[row])) {
+                continue;
+            }
+            int filledCount = 0;
+            boolean insideGroups = false;
+            for (int column = 0; column < filled[row].length; column++) {
+                if (filled[row][column]) {
+                    filledCount++;
+                    insideGroups = column >= first && column <= last;
+                }
+            }
+            if (filledCount != 1 || !insideGroups) {
+                continue;
+            }
+            for (int column = first; column < last; column++) {
+                spanEnds[row][column] = last;
+            }
+        }
+    }
+
+    /**
+     * For each column, the last row its first-row cell spans down to. In a multi-row
+     * header (rows that hold column groups, and the row below them), a column that no
+     * group crosses and that holds a single label ("Properties") is one cell over the
+     * whole header.
+     *
+     * @return per column, the last row of its header cell (0 when it does not span)
+     */
+    static int[] headerRowSpans(int[][] spanEnds, boolean[][] filled) {
+        int columnCount = spanEnds[0].length;
+        int[] rowSpanEnd = new int[columnCount];
+        int lastGroupRow = -1;
+        for (int row = 0; row < Math.min(spanEnds.length, MAX_HEADER_ROWS); row++) {
+            if (hasGroupSpan(spanEnds[row])) {
+                lastGroupRow = row;
+            }
+        }
+        int headerEnd = lastGroupRow + 1;
+        if (lastGroupRow < 0 || headerEnd >= spanEnds.length - 1) {
+            return rowSpanEnd;
+        }
+        for (int column = 0; column < columnCount; column++) {
+            int labels = 0;
+            boolean crossed = false;
+            for (int row = 0; row <= headerEnd; row++) {
+                crossed |= spanEnds[row][column] > column || (column > 0 && spanEnds[row][column - 1] >= column);
+                if (filled[row][column]) {
+                    labels++;
+                }
+            }
+            if (!crossed && labels == 1) {
+                rowSpanEnd[column] = headerEnd;
+            }
+        }
+        return rowSpanEnd;
     }
 
     /**
