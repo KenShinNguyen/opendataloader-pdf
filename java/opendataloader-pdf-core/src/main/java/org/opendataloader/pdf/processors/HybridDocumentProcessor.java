@@ -562,11 +562,13 @@ public class HybridDocumentProcessor {
             }
         }
 
-        // Rule-framed tables (border-based, always on), then cluster tables if enabled
+        // Rule-framed tables (border-based, always on), then cluster tables if enabled,
+        // then borderless aligned grids
         new RuledTableProcessor().processTables(workingContents);
         if (config.isClusterTableMethod()) {
             new ClusterTableProcessor().processTables(workingContents);
         }
+        new AlignedGridTableProcessor().processTables(workingContents);
 
         // Process each page through the standard Java pipeline
         // Note: Sequential processing is required because StaticContainers uses ThreadLocal

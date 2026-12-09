@@ -19,6 +19,7 @@ import org.opendataloader.pdf.utils.BulletedParagraphUtils;
 import org.verapdf.wcag.algorithms.entities.IObject;
 import org.verapdf.wcag.algorithms.entities.SemanticParagraph;
 import org.verapdf.wcag.algorithms.entities.content.TextBlock;
+import org.verapdf.wcag.algorithms.entities.content.TextChunk;
 import org.verapdf.wcag.algorithms.entities.content.TextColumn;
 import org.verapdf.wcag.algorithms.entities.content.TextLine;
 import org.verapdf.wcag.algorithms.entities.enums.TextAlignment;
@@ -32,6 +33,10 @@ import java.util.*;
 public class ParagraphProcessor {
 
     public static final double DIFFERENT_LINES_PROBABILITY = 0.75;
+    /** A line at least this much bolder (a regular-to-bold step is 300) is set apart. */
+    private static final double MIN_HEADING_WEIGHT_STEP = 200;
+    /** A line whose largest glyphs are at least this many times larger is set apart. */
+    private static final double MIN_HEADING_SIZE_RATIO = 1.15;
 
     public static List<IObject> processParagraphs(List<IObject> contents) {
         DocumentProcessor.setIndexesForContentsList(contents);
@@ -214,6 +219,9 @@ public class ParagraphProcessor {
         if (BulletedParagraphUtils.isLabeledLine(nextBlock.getFirstLine())) {
             return false;
         }
+        if (isStyledApart(previousBlock.getLastLine(), nextBlock.getFirstLine())) {
+            return false;
+        }
         boolean areShouldBeCloseLines = false;
         if (previousBlock.getLinesNumber() != 1) {
             if (previousBlock.getTextAlignment() == TextAlignment.JUSTIFY) {
@@ -286,7 +294,50 @@ public class ParagraphProcessor {
         if (!CaptionUtils.areOverlapping(previousBlock.getLastLine(), nextBlock.getFirstLine().getBoundingBox())) {
             return false;
         }
+        if (isStyledApart(previousBlock.getLastLine(), nextBlock.getFirstLine())) {
+            return false;
+        }
         return true;
+    }
+
+    /**
+     * Whether a line is set apart from the line below it as a heading is: bolder over
+     * most of its characters, or with its largest glyphs clearly larger. Small capitals
+     * share the body's size in their lower-case letters, so size looks at the largest
+     * glyphs; weight is averaged by character, so a bold word inside a body line does not
+     * count. A next line starting in lower case continues the sentence and is never apart.
+     */
+    static boolean isStyledApart(TextLine line, TextLine nextLine) {
+        String next = nextLine.getValue().trim();
+        if (!next.isEmpty() && Character.isLowerCase(next.codePointAt(0))) {
+            // the sentence goes on: a bold lead-in wrapping onto the next line
+            return false;
+        }
+        return averageWeight(line) >= averageWeight(nextLine) + MIN_HEADING_WEIGHT_STEP
+            || largestSize(line) >= largestSize(nextLine) * MIN_HEADING_SIZE_RATIO;
+    }
+
+    private static double averageWeight(TextLine line) {
+        double total = 0;
+        int characters = 0;
+        for (TextChunk chunk : line.getTextChunks()) {
+            if (!chunk.isWhiteSpaceChunk()) {
+                int length = chunk.getValue().length();
+                total += chunk.getFontWeight() * length;
+                characters += length;
+            }
+        }
+        return characters == 0 ? 0 : total / characters;
+    }
+
+    private static double largestSize(TextLine line) {
+        double size = 0;
+        for (TextChunk chunk : line.getTextChunks()) {
+            if (!chunk.isWhiteSpaceChunk()) {
+                size = Math.max(size, chunk.getFontSize());
+            }
+        }
+        return size;
     }
 
     private static List<TextBlock> detectTwoLinesParagraphs(List<TextBlock> textBlocks) {
@@ -327,6 +378,9 @@ public class ParagraphProcessor {
         }
         if (previousBlock.getLastLine().getLeftX() < nextBlock.getFirstLine().getLeftX() ||
             previousBlock.getLastLine().getRightX() < nextBlock.getFirstLine().getRightX()) {
+            return false;
+        }
+        if (isStyledApart(previousBlock.getLastLine(), nextBlock.getFirstLine())) {
             return false;
         }
         return true;
@@ -462,6 +516,9 @@ public class ParagraphProcessor {
             return false;
         }
         if (nextBlock.isHasStartLine()) {
+            return false;
+        }
+        if (isStyledApart(previousBlock.getLastLine(), nextBlock.getFirstLine())) {
             return false;
         }
         if (probability < DIFFERENT_LINES_PROBABILITY) {

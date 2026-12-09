@@ -397,4 +397,139 @@ class RuledTableProcessorTest {
 
         assertTrue(RuledTableProcessor.detectBoxGrid(contents) == null);
     }
+
+    /** A table left blank to fill in: a tightly set header, then row labels only (doc 165). */
+    @Test
+    void detectsFillInTable() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(new LineChunk(0, LEFT, 720, 300, 720, 0.5));
+        contents.add(text("Added", 105, 705));
+        contents.add(text("cation", 137, 705));
+        contents.add(text("Settling", 175, 705));
+        contents.add(text("Rates", 217, 705));
+        String[] labels = {"K+", "Na+", "Ca2+", "Al3+"};
+        for (int i = 0; i < labels.length; i++) {
+            contents.add(text(labels[i], 105, 688 - 15 * i));
+        }
+        contents.add(new LineChunk(0, LEFT, 625, 300, 625, 0.5));
+
+        List<TableBorder> tables = RuledTableProcessor.detectTables(contents);
+
+        assertEquals(1, tables.size());
+        assertEquals(5, tables.get(0).getNumberOfRows());
+        assertEquals(2, tables.get(0).getNumberOfColumns());
+    }
+
+    @Test
+    void labelsUnderAWideHeaderCellAreNotAFillInTable() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(new LineChunk(0, LEFT, 720, 300, 720, 0.5));
+        row(contents, 705, "Note", "Details");
+        for (int i = 0; i < 4; i++) {
+            // the lines reach under the second header cell: running text, not labels
+            contents.add(text("this text runs on past", 110, 688 - 15 * i));
+        }
+        contents.add(new LineChunk(0, LEFT, 625, 300, 625, 0.5));
+
+        assertTrue(RuledTableProcessor.detectTables(contents).isEmpty());
+    }
+
+    /** A booktabs table with one body row highlighted by a fill under each of its cells (doc 188). */
+    @Test
+    void cellByCellRowHighlightIsShadingNotAGraphic() {
+        List<IObject> contents = booktabs();
+        // three fills side by side, together as wide as the table
+        contents.add(new LineChunk(0, LEFT, 664, 205, 664, 10));
+        contents.add(new LineChunk(0, 205, 664, 305, 664, 10));
+        contents.add(new LineChunk(0, 305, 664, RIGHT, 664, 10));
+
+        assertEquals(1, RuledTableProcessor.detectTables(contents).size());
+    }
+
+    @Test
+    void anOversizedGlyphDoesNotJoinRows() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(rule(720));
+        row(contents, 705, "Model", "Size", "Type");
+        contents.add(rule(698));
+        String[] models = {"Alpha", "Beta", "Gamma", "Delta"};
+        for (int i = 0; i < models.length; i++) {
+            double baseline = 688 - 9 * i;
+            row(contents, baseline, models[i], null, "Base");
+            // "~" in a math font: its box reaches well into the row below
+            TextChunk tilde = new TextChunk(new BoundingBox(0, 220, baseline - 6, 225, baseline + 8), "~", 10, baseline);
+            tilde.adjustSymbolEndsToBoundingBox(null);
+            contents.add(tilde);
+            contents.add(text("7B", 227, baseline));
+        }
+        contents.add(rule(650));
+
+        TableBorder table = RuledTableProcessor.detectTables(contents).get(0);
+
+        assertEquals(5, table.getNumberOfRows());
+    }
+
+    private static List<IObject> alignedGrid(boolean centredHeader) {
+        List<IObject> contents = new ArrayList<>();
+        if (centredHeader) {
+            contents.add(text("Tube", 125, 705));
+            contents.add(text("Water", 225, 705));
+            contents.add(text("Glucose", 330, 705));
+        } else {
+            contents.add(text("Tube", 100, 705));
+            contents.add(text("Water", 200, 705));
+            contents.add(text("Glucose", 300, 705));
+        }
+        String[][] rows = {{"1", "8 ml", "6 ml"}, {"2", "12 ml", "0 ml"}, {"3", "6 ml", "6 ml"}, {"4", "2 ml", "6 ml"}};
+        for (int i = 0; i < rows.length; i++) {
+            contents.add(text(rows[i][0], 100, 688 - 15 * i));
+            contents.add(text(rows[i][1], 200, 688 - 15 * i));
+            contents.add(text(rows[i][2], 300, 688 - 15 * i));
+        }
+        return contents;
+    }
+
+    @Test
+    void detectsBorderlessAlignedGridWithItsHeader() {
+        for (boolean centred : new boolean[]{true, false}) {
+            List<TableBorder> tables = RuledTableProcessor.detectAlignedGrids(alignedGrid(centred), new ArrayList<>());
+
+            assertEquals(1, tables.size());
+            assertEquals(5, tables.get(0).getNumberOfRows(), "header row included, centred=" + centred);
+            assertEquals(3, tables.get(0).getNumberOfColumns());
+        }
+    }
+
+    @Test
+    void columnsOfRunningTextAreNotAnAlignedGrid() {
+        List<IObject> contents = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            // three columns of prose: every cell far wider than a table cell
+            contents.add(text("text text text text text text text text text text text text text", 20, 700 - 12 * i));
+            contents.add(text("text text text text text text text text text text text text text", 360, 700 - 12 * i));
+            contents.add(text("text text text text text text text text text text text text text", 700, 700 - 12 * i));
+        }
+
+        assertTrue(RuledTableProcessor.detectAlignedGrids(contents, new ArrayList<>()).isEmpty());
+    }
+
+    /** A header set so tightly that its words run from column to column (doc 117). */
+    @Test
+    void tightHeaderIsSplitAtTheDataColumns() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(text("Saccharometer", 100, 705));
+        contents.add(text("Water", 168, 705));
+        contents.add(text("Glucose", 240, 705));
+        String[][] rows = {{"2", "24 ml", "0 ml"}, {"3", "12 ml", "12 ml"}, {"4", "4 ml", "12 ml"}};
+        for (int i = 0; i < rows.length; i++) {
+            contents.add(text(rows[i][0], 100, 688 - 15 * i));
+            contents.add(text(rows[i][1], 168, 688 - 15 * i));
+            contents.add(text(rows[i][2], 240, 688 - 15 * i));
+        }
+
+        List<TableBorder> tables = RuledTableProcessor.detectAlignedGrids(contents, new ArrayList<>());
+
+        assertEquals(1, tables.size());
+        assertEquals(4, tables.get(0).getNumberOfRows());
+    }
 }
