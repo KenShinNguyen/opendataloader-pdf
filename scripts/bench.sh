@@ -38,17 +38,26 @@ if [[ "$HAS_FORCE" == false ]]; then
     ARGS+=("--force")
 fi
 
-# Find CLI JAR (shaded first, then regular, excluding sources/javadoc/original)
+# Find CLI JAR (shaded first, then regular, excluding sources/javadoc/original).
+# With JARs of two versions in target/, taking the first match could score a
+# stale build, so more than one match is an error that names them all.
 find_jar() {
     local target_dir="$PROJECT_ROOT/java/opendataloader-pdf-cli/target"
-    local jar
-    jar=$(find "$target_dir" -name "opendataloader-pdf-cli-*-shaded.jar" 2>/dev/null | head -1)
-    if [[ -z "$jar" ]]; then
-        jar=$(find "$target_dir" -name "opendataloader-pdf-cli-*.jar" \
+    local jars count
+    jars=$(find "$target_dir" -name "opendataloader-pdf-cli-*-shaded.jar" 2>/dev/null | sort)
+    if [[ -z "$jars" ]]; then
+        jars=$(find "$target_dir" -name "opendataloader-pdf-cli-*.jar" \
             ! -name "*-sources.jar" ! -name "*-javadoc.jar" ! -name "original-*" \
-            2>/dev/null | head -1)
+            2>/dev/null | sort)
     fi
-    echo "$jar"
+    count=$(printf '%s\n' "$jars" | grep -c . || true)
+    if (( count > 1 )); then
+        echo "Error: found $count CLI JARs in $target_dir:" >&2
+        printf '%s\n' "$jars" | sed 's/^/  /' >&2
+        echo "Run a clean build so only the current one is left: (cd java && mvn clean package -DskipTests)" >&2
+        return 1
+    fi
+    echo "$jars"
 }
 
 # Step 1: Build Java if needed
