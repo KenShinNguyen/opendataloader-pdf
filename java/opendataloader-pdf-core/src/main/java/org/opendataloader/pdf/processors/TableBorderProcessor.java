@@ -33,10 +33,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
 
 public class TableBorderProcessor {
 
     private static final double LINE_ART_PERCENT = 0.9;
+    /** A ruled grid whose rows are all lower than this cannot hold a line of text. */
+    private static final double MIN_TEXT_ROW_HEIGHT = 9.0;
     private static final double NEIGHBOUR_TABLE_EPSILON = 0.2;
 
     /**
@@ -66,6 +69,9 @@ public class TableBorderProcessor {
 
         try {
             currentDepth.set(depth + 1);
+            if (depth == 0) {
+                removeOrnamentGrids(contents, pageNumber);
+            }
 
             List<IObject> newContents = new ArrayList<>();
             Set<TableBorder> processedTableBorders = new LinkedHashSet<>();
@@ -118,6 +124,50 @@ public class TableBorderProcessor {
                 currentDepth.set(depth);
             }
         }
+    }
+
+    /**
+     * Rules crossed by short ticks, such as the "+" marks on the leaders of a table of
+     * contents, make grids of a few points: nothing on the page lies inside them and no row
+     * is high enough for a line of text. They are ornaments, not tables, and left on the
+     * page they would cut the text lines they touch.
+     */
+    static void removeOrnamentGrids(List<IObject> contents, int pageNumber) {
+        SortedSet<TableBorder> tables = StaticContainers.getTableBordersCollection().getTableBorders(pageNumber);
+        if (tables == null || tables.isEmpty()) {
+            return;
+        }
+        List<TableBorder> ornaments = new ArrayList<>();
+        for (TableBorder table : tables) {
+            if (isOrnamentGrid(table, contents)) {
+                ornaments.add(table);
+            }
+        }
+        for (TableBorder ornament : ornaments) {
+            StaticContainers.getTableBordersCollection().removeTableBorder(ornament, pageNumber);
+        }
+    }
+
+    private static boolean isOrnamentGrid(TableBorder table, List<IObject> contents) {
+        for (int rowNumber = 0; rowNumber < table.getNumberOfRows(); rowNumber++) {
+            TableBorderRow row = table.getRow(rowNumber);
+            if (row == null || row.getHeight() >= MIN_TEXT_ROW_HEIGHT) {
+                return false;
+            }
+        }
+        BoundingBox box = table.getBoundingBox();
+        for (IObject content : contents) {
+            if (content instanceof LineChunk || content instanceof LineArtChunk) {
+                continue;
+            }
+            double centerX = content.getCenterX();
+            double centerY = content.getCenterY();
+            if (centerX > box.getLeftX() && centerX < box.getRightX()
+                    && centerY > box.getBottomY() && centerY < box.getTopY()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static TableBorder addContentToTableBorder(IObject content) {

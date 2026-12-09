@@ -38,6 +38,8 @@ class TableStructureNormalizer {
     private static final int MIN_UNDERSEGMENTED_TEXT_LINES = 8;
     private static final int MIN_ROW_BAND_MISMATCH = 2;
     private static final int OVERSIZED_CELL_LINE_COUNT = 4;
+    /** A body row is split only into this many records or more. */
+    private static final int MIN_SPLIT_BODY_ROWS = 3;
     private static final double MIN_ROW_BAND_EPSILON = 3.0;
     private static final double ROW_BAND_EPSILON_RATIO = 0.6;
     private static final double ROW_BAND_ASSIGNMENT_EPSILON = 6.0;
@@ -56,9 +58,11 @@ class TableStructureNormalizer {
         if (tableBorder.isTextBlock()) {
             return tableBorder;
         }
-        if (tableBorder.getNumberOfRows() > MAX_UNDERSEGMENTED_ROWS ||
-                tableBorder.getNumberOfColumns() < MIN_UNDERSEGMENTED_COLUMNS) {
+        if (tableBorder.getNumberOfColumns() < MIN_UNDERSEGMENTED_COLUMNS) {
             return tableBorder;
+        }
+        if (tableBorder.getNumberOfRows() > MAX_UNDERSEGMENTED_ROWS) {
+            return splitDenseRows(rawPageContents, tableBorder);
         }
 
         List<ColumnSnapshot> columnSnapshots = collectColumnSnapshots(rawPageContents, tableBorder);
@@ -78,6 +82,153 @@ class TableStructureNormalizer {
         }
 
         return rebuiltTable;
+    }
+
+    /**
+     * A ruled header over a body without row rules: the grid gives the header its rows
+     * but puts the body in one row, each of its cells holding a line per record. When at
+     * least half of the columns (and three or more) hold a line in every text band of
+     * such a row, each band is a record and becomes a row of its own. Wrapped text in one
+     * or two columns does not reach that share, so such a row stays whole. Rows crossed
+     * by a cell spanning rows are left alone.
+     */
+    static TableBorder splitDenseRows(List<IObject> rawPageContents, TableBorder tableBorder) {
+        int rowCount = tableBorder.getNumberOfRows();
+        int columnCount = tableBorder.getNumberOfColumns();
+        List<List<RowBand>> splits = new ArrayList<>();
+        List<TableBorder> bodies = new ArrayList<>();
+        int newRowCount = 0;
+        for (int rowNumber = 0; rowNumber < rowCount; rowNumber++) {
+            TableBorder body = singleRowTable(tableBorder, rowNumber);
+            List<RowBand> bands = body == null ? null : recordBands(rawPageContents, body);
+            splits.add(bands);
+            bodies.add(body);
+            newRowCount += bands == null ? 1 : bands.size();
+        }
+        if (newRowCount == rowCount) {
+            return tableBorder;
+        }
+
+        TableBorder rebuiltTable = new TableBorder(newRowCount, columnCount);
+        rebuiltTable.setRecognizedStructureId(tableBorder.getRecognizedStructureId());
+        rebuiltTable.setBoundingBox(new BoundingBox(tableBorder.getBoundingBox()));
+        rebuiltTable.setNode(tableBorder.getNode());
+        rebuiltTable.setIndex(tableBorder.getIndex());
+        rebuiltTable.setLevel(tableBorder.getLevel());
+        rebuiltTable.setPreviousTable(tableBorder.getPreviousTable());
+        rebuiltTable.setNextTable(tableBorder.getNextTable());
+        int[] firstNewRow = new int[rowCount];
+        int next = 0;
+        for (int rowNumber = 0; rowNumber < rowCount; rowNumber++) {
+            firstNewRow[rowNumber] = next;
+            next += splits.get(rowNumber) == null ? 1 : splits.get(rowNumber).size();
+        }
+        Long structureId = tableBorder.getRecognizedStructureId();
+        for (int rowNumber = 0; rowNumber < rowCount; rowNumber++) {
+            List<RowBand> bands = splits.get(rowNumber);
+            TableBorderRow row = tableBorder.getRow(rowNumber);
+            if (bands == null) {
+                int newRowNumber = firstNewRow[rowNumber];
+                TableBorderRow newRow = new TableBorderRow(newRowNumber, columnCount, structureId);
+                newRow.setBoundingBox(new BoundingBox(row.getBoundingBox()));
+                rebuiltTable.getRows()[newRowNumber] = newRow;
+                continue;
+            }
+            for (int band = 0; band < bands.size(); band++) {
+                RowBand rowBand = bands.get(band);
+                int newRowNumber = firstNewRow[rowNumber] + band;
+                TableBorderRow newRow = new TableBorderRow(newRowNumber, columnCount, structureId);
+                newRow.setBoundingBox(rowBand.createRowBoundingBox(bodies.get(rowNumber)));
+                rebuiltTable.getRows()[newRowNumber] = newRow;
+                for (int columnNumber = 0; columnNumber < columnCount; columnNumber++) {
+                    TableBorderCell cell = new TableBorderCell(newRowNumber, columnNumber, 1, 1, structureId);
+                    cell.setSemanticType(row.getCell(columnNumber).getSemanticType());
+                    cell.setContents(rowBand.getContents(columnNumber));
+                    cell.setBoundingBox(rowBand.createCellBoundingBox(bodies.get(rowNumber), columnNumber));
+                    newRow.getCells()[columnNumber] = cell;
+                }
+            }
+        }
+        // cells of the rows kept whole, moved to their new row numbers
+        for (int rowNumber = 0; rowNumber < rowCount; rowNumber++) {
+            if (splits.get(rowNumber) != null) {
+                continue;
+            }
+            for (int columnNumber = 0; columnNumber < columnCount; columnNumber++) {
+                TableBorderCell cell = tableBorder.getRow(rowNumber).getCell(columnNumber);
+                if (cell == null || cell.getRowNumber() != rowNumber || cell.getColNumber() != columnNumber) {
+                    continue;
+                }
+                int newRowNumber = firstNewRow[rowNumber];
+                TableBorderCell moved = new TableBorderCell(newRowNumber, columnNumber, cell.getRowSpan(),
+                    cell.getColSpan(), structureId);
+                moved.setSemanticType(cell.getSemanticType());
+                moved.setContents(cell.getContents());
+                moved.setBoundingBox(new BoundingBox(cell.getBoundingBox()));
+                for (int coveredRow = rowNumber; coveredRow < rowNumber + cell.getRowSpan(); coveredRow++) {
+                    for (int coveredColumn = columnNumber; coveredColumn < columnNumber + cell.getColSpan();
+                         coveredColumn++) {
+                        rebuiltTable.getRows()[firstNewRow[coveredRow]].getCells()[coveredColumn] = moved;
+                    }
+                }
+            }
+        }
+        rebuiltTable.calculateCoordinatesUsingBoundingBoxesOfRowsAndColumns();
+        return rebuiltTable;
+    }
+
+    /** One row of the table as a table of its own, or null when a cell spans into or out of it. */
+    private static TableBorder singleRowTable(TableBorder tableBorder, int rowNumber) {
+        int columnCount = tableBorder.getNumberOfColumns();
+        TableBorderRow row = tableBorder.getRow(rowNumber);
+        for (int columnNumber = 0; columnNumber < columnCount; columnNumber++) {
+            TableBorderCell cell = row.getCell(columnNumber);
+            if (cell == null || cell.getRowNumber() != rowNumber || cell.getColNumber() != columnNumber
+                    || cell.getRowSpan() != 1 || cell.getColSpan() != 1) {
+                return null;
+            }
+        }
+        TableBorder body = new TableBorder(1, columnCount);
+        body.setBoundingBox(new BoundingBox(row.getBoundingBox()));
+        TableBorderRow bodyRow = new TableBorderRow(0, columnCount, tableBorder.getRecognizedStructureId());
+        bodyRow.setBoundingBox(new BoundingBox(row.getBoundingBox()));
+        body.getRows()[0] = bodyRow;
+        for (int columnNumber = 0; columnNumber < columnCount; columnNumber++) {
+            TableBorderCell cell = new TableBorderCell(0, columnNumber, 1, 1, tableBorder.getRecognizedStructureId());
+            cell.setBoundingBox(new BoundingBox(row.getCell(columnNumber).getBoundingBox()));
+            bodyRow.getCells()[columnNumber] = cell;
+        }
+        body.calculateCoordinatesUsingBoundingBoxesOfRowsAndColumns();
+        return body;
+    }
+
+    /** The row's text bands when each is a record (see {@link #splitDenseRows}), else null. */
+    private static List<RowBand> recordBands(List<IObject> rawPageContents, TableBorder body) {
+        int columnCount = body.getNumberOfColumns();
+        List<RowBand> rowBands = collectRowBands(body, collectColumnSnapshots(rawPageContents, body));
+        if (rowBands.size() < MIN_SPLIT_BODY_ROWS) {
+            return null;
+        }
+        int fullColumns = 0;
+        for (int columnNumber = 0; columnNumber < columnCount; columnNumber++) {
+            boolean full = true;
+            for (RowBand rowBand : rowBands) {
+                full &= hasMeaningfulContent(rowBand.getContents(columnNumber));
+            }
+            if (full) {
+                fullColumns++;
+            }
+        }
+        if (fullColumns < MIN_UNDERSEGMENTED_COLUMNS || 2 * fullColumns < columnCount) {
+            return null;
+        }
+        TableBorder bands = new TableBorder(rowBands.size(), columnCount);
+        for (int band = 0; band < rowBands.size(); band++) {
+            TableBorderRow row = new TableBorderRow(band, columnCount, 0L);
+            row.setBoundingBox(rowBands.get(band).createRowBoundingBox(body));
+            bands.getRows()[band] = row;
+        }
+        return hasMonotonicRowOrder(bands) ? rowBands : null;
     }
 
     private static List<ColumnSnapshot> collectColumnSnapshots(List<IObject> rawPageContents, TableBorder tableBorder) {

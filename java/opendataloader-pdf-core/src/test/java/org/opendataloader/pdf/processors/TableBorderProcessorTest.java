@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.verapdf.wcag.algorithms.entities.IObject;
 import org.verapdf.wcag.algorithms.entities.SemanticParagraph;
 import org.verapdf.wcag.algorithms.entities.content.ImageChunk;
+import org.verapdf.wcag.algorithms.entities.content.LineChunk;
 import org.verapdf.wcag.algorithms.entities.content.TextChunk;
 import org.verapdf.wcag.algorithms.entities.geometry.BoundingBox;
 import org.verapdf.wcag.algorithms.entities.tables.TableBordersCollection;
@@ -209,6 +210,102 @@ public class TableBorderProcessorTest {
         Assertions.assertEquals("r1c1", ((SemanticParagraph) resultBorder.getCell(0, 0).getContents().get(0)).getValue());
         Assertions.assertEquals("r3c3", ((SemanticParagraph) resultBorder.getCell(2, 2).getContents().get(0)).getValue());
         Assertions.assertEquals("r8c5", ((SemanticParagraph) resultBorder.getCell(7, 4).getContents().get(0)).getValue());
+    }
+
+    @Test
+    public void testBodyRowHoldingOneLinePerRecordIsSplitIntoRows() {
+        TableBorder resultBorder = processHeaderBodyTotalTable(500L, new String[][]{
+            {"a1", "a2", "a3", "a4"}, {"b1", "b2", "b3", "b4"}, {"c1", "c2", "c3", "c4"}});
+
+        Assertions.assertEquals(5, resultBorder.getNumberOfRows());
+        Assertions.assertEquals("h1", cellText(resultBorder, 0, 0));
+        Assertions.assertEquals("a1", cellText(resultBorder, 1, 0));
+        Assertions.assertEquals("b3", cellText(resultBorder, 2, 2));
+        Assertions.assertEquals("c4", cellText(resultBorder, 3, 3));
+        Assertions.assertEquals("total", cellText(resultBorder, 4, 0));
+        Assertions.assertEquals(4, resultBorder.getCell(4, 0).getRowNumber());
+    }
+
+    @Test
+    public void testBodyRowWithTextWrappedInOneColumnIsKept() {
+        TableBorder resultBorder = processHeaderBodyTotalTable(600L, new String[][]{
+            {"long", "a2", "a3", "a4"}, {"wrapped", null, null, null}, {"text", null, null, null}});
+
+        Assertions.assertEquals(3, resultBorder.getNumberOfRows());
+        Assertions.assertEquals("total", cellText(resultBorder, 2, 0));
+    }
+
+    /**
+     * A ruled 3x4 table: a header row, a body row holding one line per record of the given
+     * texts (null leaves a cell of that line empty) and a total row.
+     */
+    private TableBorder processHeaderBodyTotalTable(long contentId, String[][] bodyLines) {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        StaticLayoutContainers.setCurrentContentId(contentId);
+        TableBordersCollection tableBordersCollection = new TableBordersCollection();
+        StaticContainers.setTableBordersCollection(tableBordersCollection);
+
+        TableBorder tableBorder = createTable(0, 10.0, 10.0, 210.0, 130.0, 3, 4, contentId / 10);
+        SortedSet<TableBorder> tables = new TreeSet<>(new TableBorder.TableBordersComparator());
+        tables.add(tableBorder);
+        tableBordersCollection.getTableBorders().add(tables);
+
+        List<IObject> contents = new ArrayList<>();
+        for (int columnNumber = 0; columnNumber < 4; columnNumber++) {
+            double leftX = 15.0 + (columnNumber * 50.0);
+            contents.add(createTextChunk(0, leftX, 105.0, leftX + 25.0, 111.0, "h" + (columnNumber + 1)));
+            for (int line = 0; line < bodyLines.length; line++) {
+                if (bodyLines[line][columnNumber] != null) {
+                    double bottomY = 80.0 - (line * 12.0);
+                    contents.add(createTextChunk(0, leftX, bottomY, leftX + 25.0, bottomY + 6.0,
+                        bodyLines[line][columnNumber]));
+                }
+            }
+        }
+        contents.add(createTextChunk(0, 15.0, 25.0, 40.0, 31.0, "total"));
+        return getSingleResultTable(contents, 0);
+    }
+
+    private static String cellText(TableBorder table, int rowNumber, int columnNumber) {
+        return ((SemanticParagraph) table.getCell(rowNumber, columnNumber).getContents().get(0)).getValue();
+    }
+
+    @Test
+    public void testEmptyGridTooLowForTextIsDropped() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(createTextChunk(0, 15.0, 30.0, 200.0, 40.0, "Chapter one 4"));
+        contents.add(new LineChunk(0, 10.0, 51.0, 210.0, 51.0, 0.25));
+        List<IObject> result = processPageWithGrid(700L, contents);
+
+        Assertions.assertEquals(2, result.size());
+        Assertions.assertTrue(result.get(1) instanceof LineChunk);
+        Assertions.assertTrue(result.get(0) instanceof TextChunk);
+        Assertions.assertEquals("Chapter one 4", ((TextChunk) result.get(0)).getValue());
+    }
+
+    @Test
+    public void testLowGridHoldingTextIsKept() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(createTextChunk(0, 15.0, 46.0, 40.0, 52.0, "6pt"));
+        contents.add(new LineChunk(0, 10.0, 51.0, 210.0, 51.0, 0.25));
+        List<IObject> result = processPageWithGrid(800L, contents);
+
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertTrue(result.get(0) instanceof TableBorder);
+    }
+
+    /** Processes the page contents with a 2x2 grid of 7pt rows ruled at y 44..58. */
+    private List<IObject> processPageWithGrid(long contentId, List<IObject> contents) {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        StaticLayoutContainers.setCurrentContentId(contentId);
+        TableBordersCollection tableBordersCollection = new TableBordersCollection();
+        StaticContainers.setTableBordersCollection(tableBordersCollection);
+        SortedSet<TableBorder> tables = new TreeSet<>(new TableBorder.TableBordersComparator());
+        tables.add(createTable(0, 10.0, 44.0, 210.0, 58.0, 2, 2, contentId / 10));
+        tableBordersCollection.getTableBorders().add(tables);
+        return TableBorderProcessor.processTableBorders(contents, 0);
     }
 
     @Test
