@@ -634,6 +634,7 @@ public class TriageProcessor {
      *   <li>Scanned / image-only page (needs OCR)</li>
      *   <li>TableBorder presence (most reliable)</li>
      *   <li>Table caption at the start of a line ("Table 2. ...")</li>
+     *   <li>Aligned grid of short cells (borderless table without a caption)</li>
      *   <li>High LineChunk ratio</li>
      *   <li>Grid pattern detection (aligned baselines with gaps)</li>
      * </ol>
@@ -709,6 +710,12 @@ public class TriageProcessor {
             return TriageResult.backend(pageNumber, 0.85, signals);
         }
 
+        // Signal 3.8: A borderless, uncaptioned table: three or more rows in a row
+        // whose short cells start at the same x positions.
+        if (hasAlignedTextGrid(filteredContents)) {
+            return TriageResult.backend(pageNumber, 0.8, signals);
+        }
+
         // Signal 4: Suspicious text patterns (catches borderless tables)
         // Note: Disabled (Experiment 003, 2026-01-03)
         // This signal caused 19 FPs (28.4%) by detecting large gaps in non-table layouts
@@ -773,6 +780,115 @@ public class TriageProcessor {
             }
         }
         return false;
+    }
+
+    /** Words further apart than this many font sizes are in different cells. */
+    private static final double GRID_CELL_GAP_RATIO = 1.5;
+    /** Cells of a data table are short; columns of running text are not. */
+    private static final int GRID_MAX_CELL_CHARS = 24;
+    private static final int GRID_MIN_COLUMNS = 3;
+    private static final int GRID_MIN_ROWS = 3;
+    private static final double GRID_ALIGN_TOLERANCE = 3.0;
+    /** Rows of one table are at most this many font sizes apart. */
+    private static final double GRID_MAX_ROW_GAP_RATIO = 2.5;
+
+    /**
+     * Whether the page holds a borderless table without a caption: at least three
+     * consecutive text lines, each split by wide gaps into three or more short cells,
+     * whose cells start at the same x positions. Columns of running text are excluded
+     * by the cell length limit.
+     *
+     * @param filteredContents the filtered page contents
+     * @return true if an aligned grid of short cells is found
+     */
+    static boolean hasAlignedTextGrid(List<IObject> filteredContents) {
+        if (filteredContents == null) {
+            return false;
+        }
+        List<TextChunk> chunks = new ArrayList<>();
+        for (IObject content : filteredContents) {
+            if (content instanceof TextChunk && !((TextChunk) content).isWhiteSpaceChunk()
+                && !((TextChunk) content).isEmpty()) {
+                chunks.add((TextChunk) content);
+            }
+        }
+        // group into lines, top to bottom
+        chunks.sort((a, b) -> Double.compare(b.getBaseLine(), a.getBaseLine()));
+        List<List<TextChunk>> lines = new ArrayList<>();
+        for (TextChunk chunk : chunks) {
+            List<TextChunk> line = lines.isEmpty() ? null : lines.get(lines.size() - 1);
+            if (line != null && sameLine(line.get(0), chunk)) {
+                line.add(chunk);
+            } else {
+                List<TextChunk> newLine = new ArrayList<>();
+                newLine.add(chunk);
+                lines.add(newLine);
+            }
+        }
+        List<double[]> previousCells = null;
+        double previousBaseline = 0;
+        int run = 0;
+        for (List<TextChunk> line : lines) {
+            line.sort((a, b) -> Double.compare(a.getLeftX(), b.getLeftX()));
+            double fontSize = line.get(0).getFontSize();
+            List<double[]> cells = gridCells(line, fontSize);
+            boolean continues = cells != null && previousCells != null
+                && previousBaseline - line.get(0).getBaseLine() <= GRID_MAX_ROW_GAP_RATIO * fontSize
+                && sameColumns(previousCells, cells);
+            if (cells == null) {
+                run = 0;
+            } else if (continues) {
+                run++;
+                if (run >= GRID_MIN_ROWS) {
+                    return true;
+                }
+            } else {
+                run = 1;
+            }
+            previousCells = cells;
+            previousBaseline = line.get(0).getBaseLine();
+        }
+        return false;
+    }
+
+    /** The cells of a line as {left, right}, or null if it is not a row of short cells. */
+    private static List<double[]> gridCells(List<TextChunk> line, double fontSize) {
+        List<double[]> cells = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        double[] cell = null;
+        for (TextChunk chunk : line) {
+            if (cell != null && chunk.getLeftX() - cell[1] <= GRID_CELL_GAP_RATIO * fontSize) {
+                cell[1] = Math.max(cell[1], chunk.getRightX());
+                text.append(' ').append(chunk.getValue().trim());
+            } else {
+                if (cell != null && text.length() > GRID_MAX_CELL_CHARS) {
+                    return null;
+                }
+                cell = new double[]{chunk.getLeftX(), chunk.getRightX()};
+                cells.add(cell);
+                text.setLength(0);
+                text.append(chunk.getValue().trim());
+            }
+        }
+        if (text.length() > GRID_MAX_CELL_CHARS || cells.size() < GRID_MIN_COLUMNS) {
+            return null;
+        }
+        return cells;
+    }
+
+    /** Whether at least three cells of each row start at the same x positions. */
+    private static boolean sameColumns(List<double[]> previous, List<double[]> current) {
+        int aligned = 0;
+        for (double[] cell : current) {
+            for (double[] other : previous) {
+                if (Math.abs(cell[0] - other[0]) <= GRID_ALIGN_TOLERANCE
+                    || Math.abs(cell[1] - other[1]) <= GRID_ALIGN_TOLERANCE) {
+                    aligned++;
+                    break;
+                }
+            }
+        }
+        return aligned >= GRID_MIN_COLUMNS;
     }
 
     private static boolean sameLine(TextChunk a, TextChunk b) {
