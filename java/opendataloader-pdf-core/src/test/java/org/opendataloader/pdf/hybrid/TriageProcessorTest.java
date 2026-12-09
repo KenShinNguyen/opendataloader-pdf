@@ -492,4 +492,57 @@ public class TriageProcessorTest {
         TriageResult result = TriageProcessor.classifyPage(contents, 0, new TriageThresholds());
         Assertions.assertEquals(TriageDecision.BACKEND, result.getDecision());
     }
+
+    /** One row of a borderless table: short cells starting at the given x positions. */
+    private static void gridRow(List<IObject> contents, double baseline, double[] lefts, String... cells) {
+        for (int i = 0; i < cells.length; i++) {
+            contents.add(chunkAt(cells[i], lefts[i], lefts[i] + cells[i].length() * 5, baseline));
+        }
+    }
+
+    private static final double[] GRID_COLUMNS = {74, 155, 207, 296};
+
+    @Test
+    public void testUncaptionedBorderlessTableIsDetected() {
+        // doc 117 of the benchmark: a header row, then rows of short aligned cells
+        List<IObject> contents = new ArrayList<>();
+        contents.add(chunkAt("Saccharometer DI Water Glucose Solution Yeast Suspension", 74, 385, 700));
+        gridRow(contents, 683, GRID_COLUMNS, "2", "24 ml", "0 ml", "4 ml");
+        gridRow(contents, 666, GRID_COLUMNS, "3", "12 ml", "12 ml", "4 ml");
+        gridRow(contents, 649, GRID_COLUMNS, "4", "4 ml", "12 ml", "12 ml");
+        Assertions.assertTrue(TriageProcessor.hasAlignedTextGrid(contents));
+        Assertions.assertEquals(TriageDecision.BACKEND,
+            TriageProcessor.classifyPage(contents, 0, new TriageThresholds()).getDecision());
+    }
+
+    @Test
+    public void testTwoAlignedRowsAreNotATable() {
+        List<IObject> contents = new ArrayList<>();
+        gridRow(contents, 683, GRID_COLUMNS, "2", "24 ml", "0 ml", "4 ml");
+        gridRow(contents, 666, GRID_COLUMNS, "3", "12 ml", "12 ml", "4 ml");
+        Assertions.assertFalse(TriageProcessor.hasAlignedTextGrid(contents));
+    }
+
+    @Test
+    public void testThreeColumnsOfRunningTextAreNotATable() {
+        // a three-column layout: lines split at the gutters, but each piece is prose
+        double[] gutters = {50, 230, 410};
+        List<IObject> contents = new ArrayList<>();
+        for (int row = 0; row < 5; row++) {
+            double baseline = 700 - 12 * row;
+            for (double left : gutters) {
+                contents.add(chunkAt("the quick brown fox jumps over", left, left + 160, baseline));
+            }
+        }
+        Assertions.assertFalse(TriageProcessor.hasAlignedTextGrid(contents));
+    }
+
+    @Test
+    public void testMisalignedShortCellsAreNotATable() {
+        List<IObject> contents = new ArrayList<>();
+        gridRow(contents, 683, new double[]{74, 155, 207, 296}, "a", "b", "c", "d");
+        gridRow(contents, 666, new double[]{90, 180, 250, 340}, "a", "b", "c", "d");
+        gridRow(contents, 649, new double[]{60, 130, 230, 320}, "a", "b", "c", "d");
+        Assertions.assertFalse(TriageProcessor.hasAlignedTextGrid(contents));
+    }
 }
