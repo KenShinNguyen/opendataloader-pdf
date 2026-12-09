@@ -105,6 +105,10 @@ public class TextLineProcessor {
     private static final int MIN_TRACKED_LETTER_RUN = 2;
     private static final int MIN_SINGLE_LETTERS_IN_LINE = 6;
     private static final double MIN_SINGLE_LETTER_SHARE = 0.6;
+    /** Small capitals are set at this share of the full capital's size. */
+    private static final double MIN_SMALL_CAPS_RATIO = 0.6;
+    private static final double MAX_SMALL_CAPS_RATIO = 0.9;
+    private static final double SMALL_CAPS_BASELINE_TOLERANCE = 0.1;
 
     /**
      * The gap threshold for a letter-spaced line, such as a poster heading set as
@@ -175,6 +179,37 @@ public class TextLineProcessor {
         return result;
     }
 
+    /**
+     * Joins the capital of a word set in small capitals to the rest of the word
+     * ("R" + "ECOLLECTION"): the capital is a larger chunk of its own, and output would
+     * read the boundary as a word break. The rest must follow with no space between,
+     * start with a capital itself, and be set smaller on the same baseline.
+     */
+    static List<TextChunk> joinSmallCaps(List<TextChunk> chunks) {
+        List<TextChunk> result = new ArrayList<>();
+        for (int index = 0; index < chunks.size(); index++) {
+            TextChunk chunk = chunks.get(index);
+            if (index + 1 < chunks.size() && isSmallCapsInitial(chunk, chunks.get(index + 1))) {
+                result.add(TextChunkUtils.unionTextChunks(chunk, chunks.get(index + 1)));
+                index++;
+            } else {
+                result.add(chunk);
+            }
+        }
+        return result;
+    }
+
+    private static boolean isSmallCapsInitial(TextChunk initial, TextChunk rest) {
+        if (!isSingleLetter(initial) || !Character.isUpperCase(initial.getValue().codePointAt(0))
+            || rest.isWhiteSpaceChunk() || rest.getValue().isEmpty() || rest.getSymbolEnds() == null
+            || !Character.isUpperCase(rest.getValue().codePointAt(0))) {
+            return false;
+        }
+        double ratio = rest.getFontSize() / initial.getFontSize();
+        return ratio >= MIN_SMALL_CAPS_RATIO && ratio <= MAX_SMALL_CAPS_RATIO
+            && Math.abs(rest.getBaseLine() - initial.getBaseLine()) <= SMALL_CAPS_BASELINE_TOLERANCE * initial.getFontSize();
+    }
+
     /** Whether the line is set letter by letter: most of its chunks are single letters. */
     private static boolean isMostlySingleLetters(List<TextChunk> chunks) {
         int letters = 0;
@@ -229,7 +264,7 @@ public class TextLineProcessor {
             previousEnd = currentTextChunk.getTextEnd();
         }
         TextLine newLine = new TextLine();
-        for (TextChunk chunk : joinLetterRuns(lineChunks, minLetterRun)) {
+        for (TextChunk chunk : joinSmallCaps(joinLetterRuns(lineChunks, minLetterRun))) {
             newLine.add(chunk);
         }
         return newLine;

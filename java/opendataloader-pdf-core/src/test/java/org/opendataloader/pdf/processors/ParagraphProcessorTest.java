@@ -100,4 +100,41 @@ public class ParagraphProcessorTest {
                 "detectTwoLinesParagraphs; expected TextAlignment.RIGHT but got: " +
                 block.getTextAlignment());
     }
+
+    private static TextLine styledLine(String text, double fontSize, double weight, double top) {
+        return styledLine(text, fontSize, weight, top, 300.0);
+    }
+
+    private static TextLine styledLine(String text, double fontSize, double weight, double top, double right) {
+        return styledLine(text, fontSize, weight, top, 72.0, right);
+    }
+
+    private static TextLine styledLine(String text, double fontSize, double weight, double top, double left,
+                                       double right) {
+        TextChunk chunk = new TextChunk(new BoundingBox(1, left, top - fontSize, right, top),
+            text, "Font1", fontSize, weight, 0, top - fontSize * 0.8, new double[]{0.0}, null, 0);
+        return new TextLine(chunk);
+    }
+
+    @Test
+    public void aBoldLineIsStyledApartFromRegularText() {
+        TextLine heading = styledLine("1. Shipping as a vector", 12, 700, 700);
+        TextLine body = styledLine("Shipping remains the only documented pathway", 12, 400, 678);
+
+        Assertions.assertTrue(ParagraphProcessor.isStyledApart(heading, body));
+        Assertions.assertFalse(ParagraphProcessor.isStyledApart(body, styledLine("Another body line", 12, 400, 656)));
+    }
+
+    @Test
+    public void aLargerLineIsStyledApart() {
+        Assertions.assertTrue(ParagraphProcessor.isStyledApart(styledLine("3. Recollection", 14, 400, 700),
+            styledLine("Partners were also asked", 11, 400, 680)));
+    }
+
+    @Test
+    public void aSentenceGoingOnInLowerCaseIsNeverApart() {
+        // a bold lead-in wrapping onto the next line
+        Assertions.assertFalse(ParagraphProcessor.isStyledApart(styledLine("GreenComp: The European", 11, 700, 700),
+            styledLine("responds to the growing need", 11, 400, 686)));
+    }
 }

@@ -86,7 +86,13 @@ public class HeadingProcessor {
         TextNodeStatistics textNodeStatistics = new TextNodeStatistics();
         List<SemanticTextNode> textNodes = new LinkedList<>();
         Map<SemanticTextNode, PDFList> textNodeToListMap = new HashMap<>();
+        // the nodes that follow a table, by position in textNodes: their neighbour above
+        // is the table, not the text node before it
+        Map<Integer, TableBorder> afterTable = new HashMap<>();
         for (IObject content : contents) {
+            if (content instanceof TableBorder && !((TableBorder) content).isTextBlock()) {
+                afterTable.put(textNodes.size(), (TableBorder) content);
+            }
             processContent(textNodes, content, textNodeStatistics, textNodeToListMap);
         }
         if (!isTableCell && textNodeStatistics.getFontSizeSampleCount() < MIN_RELIABLE_FONT_SIZE_SAMPLES) {
@@ -102,7 +108,8 @@ public class HeadingProcessor {
             if (textNode.getSemanticType() == SemanticType.HEADING) {
                 continue;
             }
-            SemanticTextNode prevNode = index != 0 ? textNodes.get(index - 1) : null;
+            SemanticTextNode prevNode = index != 0 && !isBelowTable(textNode, afterTable.get(index))
+                ? textNodes.get(index - 1) : null;
             SemanticTextNode nextNode = index + 1 < textNodesCount ? textNodes.get(index + 1) : null;
             double probability = NodeUtils.headingProbability(textNode, prevNode, nextNode, textNode);
 
@@ -185,6 +192,15 @@ public class HeadingProcessor {
             }
         }
         return capitalized > 0;
+    }
+
+    /**
+     * Whether a node stands clearly below the table before it (by at least its own font
+     * size), so that the table, not the text before the table, is its neighbour above.
+     * A label set over the table's bottom edge (a chart's category under its axis) is not.
+     */
+    private static boolean isBelowTable(SemanticTextNode textNode, TableBorder table) {
+        return table != null && table.getBottomY() - textNode.getTopY() >= textNode.getFontSize();
     }
 
     /**

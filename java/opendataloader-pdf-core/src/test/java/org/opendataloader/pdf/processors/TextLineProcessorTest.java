@@ -235,4 +235,36 @@ public class TextLineProcessorTest {
 
         Assertions.assertEquals("Line 9", plainText(contents.get(0)));
     }
+
+    private static TextChunk capsChunk(String text, double left, double right, double fontSize) {
+        TextChunk chunk = new TextChunk(new BoundingBox(0, left, 700.0, right, 700.0 + fontSize),
+            text, "Font1", fontSize, 400, 0, 702.0, new double[]{0.0}, null, 0);
+        chunk.adjustSymbolEndsToBoundingBox(null);
+        return chunk;
+    }
+
+    @Test
+    public void joinsTheCapitalOfASmallCapsWord() {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        List<TextChunk> chunks = new ArrayList<>();
+        chunks.add(capsChunk("R", 100, 109, 14));
+        chunks.add(capsChunk("ECOLLECTION", 109, 180, 11.2));
+
+        List<TextChunk> joined = TextLineProcessor.joinSmallCaps(chunks);
+
+        Assertions.assertEquals(1, joined.size());
+        Assertions.assertEquals("RECOLLECTION", joined.get(0).getValue());
+    }
+
+    @Test
+    public void keepsALargeInitialBeforeAWordOfTheSameSize() {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        List<TextChunk> chunks = new ArrayList<>();
+        chunks.add(capsChunk("A", 100, 109, 14));
+        chunks.add(capsChunk("NOTE", 112, 150, 14));
+
+        Assertions.assertEquals(2, TextLineProcessor.joinSmallCaps(chunks).size());
+    }
 }
