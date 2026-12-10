@@ -67,6 +67,10 @@ ls "$META"
 if [[ "$(uname -s)" != Linux ]]; then
     AWT="$TARGET/platform-metadata/META-INF/native-image/awt"
     mkdir -p "$AWT"
-    java "$SCRIPT_DIR/native/AwtJniConfig.java" > "$AWT/jni-config.json"
+    # macOS links AWT statically: registering methods would pull in natives the
+    # static libraries lack, so register fields and constructors only there.
+    MODE=""
+    [[ "$(uname -s)" == Darwin ]] && MODE=fields
+    java "$SCRIPT_DIR/native/AwtJniConfig.java" $MODE > "$AWT/jni-config.json"
     echo "AWT JNI registrations: $(grep -c '"name"' "$AWT/jni-config.json") classes"
 fi
