@@ -1,0 +1,141 @@
+name: Native binaries
+
+# Builds the CLI as a GraalVM native executable for each platform and packages
+# it with the shared libraries it loads at run time. A native executable can
+# only be built on the platform it runs on, hence one runner per platform.
+#
+# release.yml calls this after a tag is published, with upload-to-release on.
+# Run it from the Actions tab (Run workflow) to build every platform without
+# releasing anything: the archives are then kept as workflow artifacts.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version the binaries are built as (e.g. 1.2.3)'
+        type: string
+        required: true
+      upload-to-release:
+        description: 'Attach the archives to the GitHub release of the current tag'
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version the binaries are built as'
+        type: string
+        default: '0.0.0'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    strategy:
+      # One platform failing must not cancel the others' uploads.
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-latest
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: macos-arm64
+            runner: macos-latest
+          - platform: macos-x64
+            runner: macos-15-intel
+          - platform: windows-x64
+            runner: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      ARCHIVE_BASE: opendataloader-pdf-${{ inputs.version }}-${{ matrix.platform }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup GraalVM
+        # On Windows this also puts the MSVC toolchain native-image needs on the path.
+        uses: graalvm/setup-graalvm@v1
+        with:
+          distribution: 'graalvm-community'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Set version
+        working-directory: java
+        run: mvn -B -q versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
+
+      - name: Build JAR and native executable
+        working-directory: java
+        run: mvn -B -Pnative -DskipTests install
+
+      # The tracing that produced the reachability metadata ran on Linux only, so
+      # compare against the JAR on every platform before anything is shipped.
+      - name: Compare native output with the JAR's
+        run: ./scripts/verify-native.sh samples/pdf -- -f json,markdown,html,text --image-output external
+
+      - name: Package
+        run: |
+          target=java/opendataloader-pdf-cli/target
+          stage="$RUNNER_TEMP/$ARCHIVE_BASE"
+          mkdir -p "$stage"
+          # The executable loads the AWT and font libraries native-image emits
+          # next to it, so they must travel together in one folder.
+          exe="$target/opendataloader-pdf"
+          [[ "$RUNNER_OS" == "Windows" ]] && exe="$exe.exe"
+          cp "$exe" "$stage/"
+          shopt -s nullglob
+          for lib in "$target"/*.so "$target"/*.dylib "$target"/*.dll; do
+            cp "$lib" "$stage/"
+          done
+          cp README.md LICENSE NOTICE "$stage/"
+          cp -r THIRD_PARTY "$stage/"
+          ls -l "$stage"
+
+          cd "$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            archive="$ARCHIVE_BASE.zip"
+            7z a -tzip "$archive" "$ARCHIVE_BASE" > /dev/null
+          else
+            archive="$ARCHIVE_BASE.tar.gz"
+            tar -czf "$archive" "$ARCHIVE_BASE"
+          fi
+          echo "ARCHIVE=$RUNNER_TEMP/$archive" >> "$GITHUB_ENV"
+
+      - name: Smoke test the packaged executable
+        run: |
+          dir="$RUNNER_TEMP/smoke"
+          mkdir -p "$dir"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            7z x "$ARCHIVE" -o"$dir" > /dev/null
+          else
+            tar -xzf "$ARCHIVE" -C "$dir"
+          fi
+          exe="$dir/$ARCHIVE_BASE/opendataloader-pdf"
+          [[ "$RUNNER_OS" == "Windows" ]] && exe="$exe.exe"
+          "$exe" -f markdown -o "$dir/out" samples/pdf/lorem.pdf
+          test -s "$dir/out/lorem.md"
+
+      - name: Keep archive as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARCHIVE_BASE }}
+          path: ${{ env.ARCHIVE }}
+          retention-days: 14
+
+      - name: Attach archive to the release
+        if: inputs.upload-to-release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: ${{ env.ARCHIVE }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

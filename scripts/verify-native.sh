@@ -15,7 +15,15 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TARGET="$SCRIPT_DIR/../java/opendataloader-pdf-cli/target"
 NATIVE="$TARGET/opendataloader-pdf"
-JAR="$TARGET/opendataloader-pdf-cli-0.0.0.jar"
+[[ -f "$NATIVE.exe" ]] && NATIVE="$NATIVE.exe"
+# the shaded JAR, whatever version it was built as
+JAR=""
+for candidate in "$TARGET"/opendataloader-pdf-cli-*.jar; do
+    case "$(basename "$candidate")" in
+        *-sources.jar|*-javadoc.jar) ;;
+        *) JAR="$candidate" ;;
+    esac
+done
 
 INPUTS=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do
@@ -33,8 +41,8 @@ if [[ ${#INPUTS[@]} -eq 0 ]]; then
     exit 2
 fi
 for file in "$NATIVE" "$JAR"; do
-    if [[ ! -f "$file" ]]; then
-        echo "Error: $file not found. Build with: cd java && mvn -Pnative -DskipTests package" >&2
+    if [[ -z "$file" || ! -f "$file" ]]; then
+        echo "Error: ${file:-the CLI JAR} not found. Build with: cd java && mvn -Pnative -DskipTests package" >&2
         exit 1
     fi
 done
