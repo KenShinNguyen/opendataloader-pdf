@@ -8,6 +8,35 @@ on:
 
 jobs:
   # =================================================================
+  # MODE — a fork has none of the publishing secrets (npm, Maven Central,
+  #    GPG, homepage sync): it builds, tests and makes a GitHub Release
+  #    with the native executables, and publishes nothing to the registries.
+  #    With any of them set, every one is required (preflight checks).
+  # =================================================================
+  mode:
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - name: Check for publishing secrets
+        id: check
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+          HOMEPAGE_SYNC_TOKEN: ${{ secrets.HOMEPAGE_SYNC_TOKEN }}
+        run: |
+          if [[ -n "$NPM_TOKEN$MAVEN_CENTRAL_USERNAME$MAVEN_CENTRAL_PASSWORD$MAVEN_GPG_KEY$MAVEN_GPG_PASSPHRASE$HOMEPAGE_SYNC_TOKEN" ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No publishing secrets: building and making a GitHub Release only (no npm, PyPI, Maven Central or docs sync)."
+          fi
+
+  # =================================================================
   # 0. PREFLIGHT — verify deploy credentials authenticate BEFORE the
   #    long build, so an expired token / missing scope fails in ~1 min
   #    instead of after ~30-40 min (and avoids a partial publish).
@@ -15,6 +44,8 @@ jobs:
   #    the Actions tab (Run workflow) to check credentials without a build.
   # =================================================================
   preflight:
+    needs: mode
+    if: needs.mode.outputs.publish == 'true'
     uses: ./.github/workflows/preflight.yml
     permissions:
       contents: read
@@ -29,10 +60,13 @@ jobs:
       HOMEPAGE_SYNC_TOKEN: ${{ secrets.HOMEPAGE_SYNC_TOKEN }}
 
   release:
-    needs: preflight
+    needs: [mode, preflight]
+    # preflight is skipped in a fork; any other outcome stops the release
+    if: always() && needs.mode.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped')
     runs-on: ubuntu-latest
     env:
       VERSION: '0.0.0'
+      PUBLISH: ${{ needs.mode.outputs.publish }}
     outputs:
       version: ${{ steps.version.outputs.version }}
     permissions:
@@ -117,7 +151,7 @@ jobs:
       # 4. DEPLOY (only on tag push)
       # =================================================================
       - name: '[Java] Deploy to Maven Central'
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && env.PUBLISH == 'true'
         run: mvn -B -pl opendataloader-pdf-core deploy -P release
         working-directory: ./java
         env:
@@ -127,13 +161,13 @@ jobs:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
 
       - name: '[Python] Publish to PyPI'
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && env.PUBLISH == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: ./python/opendataloader-pdf/dist
 
       - name: '[Node.js] Publish to npm'
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && env.PUBLISH == 'true'
         run: pnpm publish --no-git-checks
         working-directory: ./node/opendataloader-pdf
         env:
@@ -172,14 +206,14 @@ jobs:
       # 6. SYNC DOCS TO HOMEPAGE (only on tag push)
       # =================================================================
       - name: Generate reference docs
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && env.PUBLISH == 'true'
         run: |
           mkdir -p content/docs/reference
           node scripts/generate-options.mjs
           node scripts/generate-schema.mjs
 
       - name: Push reference docs to homepage
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && env.PUBLISH == 'true'
         # Pinned to v1.7.3 for security - verify before updating
         uses: cpina/github-action-push-to-another-repository@55306faa4ed53b815ae49e564af8cfb359d32ae2  # v1.7.3
         with:
@@ -198,7 +232,8 @@ jobs:
   # =================================================================
   native:
     needs: release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # always(): release itself runs after a skipped preflight in a fork
+    if: always() && needs.release.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/native-binaries.yml
     permissions:
       contents: write
