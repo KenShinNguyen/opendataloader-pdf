@@ -82,6 +82,30 @@ jobs:
         working-directory: java
         run: mvn -B -Pnative -DskipTests install
 
+      # TEMPORARY: record this platform's reachability metadata (AWT's native
+      # code calls back into Java differently on each OS) to merge into the repo.
+      - name: Trace reachability metadata
+        run: |
+          jar=$(ls java/opendataloader-pdf-cli/target/opendataloader-pdf-cli-*.jar | grep -v original | head -1)
+          out="$RUNNER_TEMP/trace-out"
+          meta="$RUNNER_TEMP/metadata-${{ matrix.platform }}"
+          mkdir -p "$meta"
+          for opts in "-f json,markdown,html,text,pdf --image-output external" \
+                      "-f json,markdown --image-output embedded" \
+                      "-f markdown --markdown-with-html --table-method cluster"; do
+            rm -rf "$out"
+            java -agentlib:native-image-agent=config-merge-dir="$meta" -Djava.awt.headless=true \
+              -jar "$jar" $opts -o "$out" samples/pdf || true
+          done
+          ls -l "$meta"
+
+      - name: Upload traced metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: metadata-${{ matrix.platform }}
+          path: ${{ runner.temp }}/metadata-${{ matrix.platform }}
+          retention-days: 7
+
       # The tracing that produced the reachability metadata ran on Linux only, so
       # compare against the JAR on every platform before anything is shipped.
       - name: Compare native output with the JAR's
