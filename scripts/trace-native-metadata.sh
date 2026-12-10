@@ -59,3 +59,14 @@ if [[ ! -s "$META/reflect-config.json" ]]; then
 fi
 echo "Traced metadata in $META:"
 ls "$META"
+
+# Off Linux, AWT's native code looks up members the headless JVM never reaches
+# (e.g. java.awt.Insets.left on Windows), so the trace alone misses them. Open
+# every AWT/Java2D/font class with native methods for JNI. Linux keeps the
+# committed, traced metadata only, which is what its CI compares.
+if [[ "$(uname -s)" != Linux ]]; then
+    AWT="$TARGET/platform-metadata/META-INF/native-image/awt"
+    mkdir -p "$AWT"
+    java "$SCRIPT_DIR/native/AwtJniConfig.java" > "$AWT/jni-config.json"
+    echo "AWT JNI registrations: $(grep -c '"name"' "$AWT/jni-config.json") classes"
+fi
