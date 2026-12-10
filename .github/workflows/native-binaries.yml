@@ -7,6 +7,7 @@ name: Native binaries
 # release.yml calls this after a tag is published, with upload-to-release on.
 # Run it from the Actions tab (Run workflow) to build every platform without
 # releasing anything: the archives are then kept as workflow artifacts.
+# A pull request that changes this file runs it too.
 
 on:
   workflow_call:
@@ -25,6 +26,10 @@ on:
         description: 'Version the binaries are built as'
         type: string
         default: '0.0.0'
+  # A change to this workflow builds every platform on its pull request.
+  pull_request:
+    paths:
+      - '.github/workflows/native-binaries.yml'
 
 permissions:
   contents: read
@@ -54,8 +59,8 @@ jobs:
       run:
         shell: bash
     env:
-      VERSION: ${{ inputs.version }}
-      ARCHIVE_BASE: opendataloader-pdf-${{ inputs.version }}-${{ matrix.platform }}
+      VERSION: ${{ inputs.version || '0.0.0' }}
+      ARCHIVE_BASE: opendataloader-pdf-${{ inputs.version || '0.0.0' }}-${{ matrix.platform }}
 
     steps:
       - name: Checkout
