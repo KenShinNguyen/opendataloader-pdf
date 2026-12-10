@@ -268,3 +268,62 @@ def test_jvm_writes_utf8(monkeypatch, patched_jar):
 
     for option in ("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"):
         assert option in seen["command"]
+
+
+@pytest.fixture
+def native_exe(monkeypatch, tmp_path):
+    """Point OPENDATALOADER_PDF_NATIVE at a (fake) native executable."""
+    exe = tmp_path / "opendataloader-pdf"
+    exe.write_bytes(b"")
+    monkeypatch.setenv(runner._NATIVE_ENV, str(exe))
+    return str(exe)
+
+
+def test_native_executable_replaces_java(monkeypatch, native_exe):
+    """With OPENDATALOADER_PDF_NATIVE set, the executable runs the arguments
+    directly: no java, no JVM options, no bundled JAR lookup."""
+    monkeypatch.setattr(runner.sys, "platform", "linux")
+    monkeypatch.setattr(
+        runner.resources, "files", MagicMock(side_effect=AssertionError("JAR looked up"))
+    )
+    seen = {}
+    _capture_run(monkeypatch, seen)
+
+    runner.run_jar(["-f", "markdown", "report.pdf"], quiet=True)
+
+    assert seen["command"] == [native_exe, "-f", "markdown", "report.pdf"]
+    # built with UTF-8 file-name encoding, so no C.UTF-8 override is needed
+    assert seen["env"] is None
+
+
+def test_native_executable_on_windows_uses_utf8_arguments_file(monkeypatch, native_exe):
+    monkeypatch.setattr(runner.sys, "platform", "win32")
+    seen = {}
+    _capture_run(monkeypatch, seen)
+    args = ["-o", r"C:\Kết quả", "Báo cáo tài chính.pdf"]
+
+    runner.run_jar(args, quiet=True)
+
+    assert seen["command"] == [native_exe]
+    assert seen["file_args"] == args
+
+
+def test_native_executable_missing_is_reported(monkeypatch, tmp_path):
+    missing = tmp_path / "nowhere" / "opendataloader-pdf"
+    monkeypatch.setenv(runner._NATIVE_ENV, str(missing))
+
+    with pytest.raises(FileNotFoundError, match="OPENDATALOADER_PDF_NATIVE"):
+        runner.run_jar(["report.pdf"], quiet=True)
+
+
+def test_missing_java_mentions_native_option(monkeypatch, capsys, patched_jar):
+    monkeypatch.delenv(runner._NATIVE_ENV, raising=False)
+
+    def no_java(*_a, **_kw):
+        raise FileNotFoundError("java")
+
+    monkeypatch.setattr(runner.subprocess, "run", no_java)
+    with pytest.raises(FileNotFoundError):
+        runner.run_jar(["report.pdf"], quiet=True)
+
+    assert "OPENDATALOADER_PDF_NATIVE" in capsys.readouterr().err

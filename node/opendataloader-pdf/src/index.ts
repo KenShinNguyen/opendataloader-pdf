@@ -49,6 +49,31 @@ export function _javaEnv(
   return { ...env, LC_ALL: 'C.UTF-8' };
 }
 
+/**
+ * Path of a native executable of the CLI (from a GitHub release archive). When
+ * set, it runs instead of the bundled JAR, so Java is not needed.
+ */
+const NATIVE_ENV = 'OPENDATALOADER_PDF_NATIVE';
+
+/**
+ * The native executable named by OPENDATALOADER_PDF_NATIVE, if any.
+ *
+ * @internal exported for tests
+ */
+export function _nativeExecutable(
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  const file = env[NATIVE_ENV];
+  if (!file) return undefined;
+  if (!fs.existsSync(file)) {
+    throw new Error(
+      `${NATIVE_ENV} is set to ${JSON.stringify(file)}, which does not exist. Point it at the ` +
+        'opendataloader-pdf executable from a release archive, or unset it to use Java.',
+    );
+  }
+  return file;
+}
+
 /** Names a UTF-8 JSON file holding the JAR's arguments (read by WrapperArguments). */
 const ARGS_FILE_ENV = 'OPENDATALOADER_PDF_ARGS_FILE';
 
@@ -114,32 +139,55 @@ function executeJar(args: string[], executionOptions: JarExecutionOptions = {}):
   const { streamOutput = false } = executionOptions;
 
   return new Promise((resolve, reject) => {
-    const jarPath = path.join(__dirname, '..', 'lib', JAR_NAME);
-
-    if (!fs.existsSync(jarPath)) {
-      return reject(
-        new Error(`JAR file not found at ${jarPath}. Please run the build script first.`),
-      );
-    }
-
-    const command = 'java';
-    // Force headless AWT so macOS doesn't surface a Dock icon (and steal focus)
-    // every time the JVM touches ImageIO/PDFBox rendering. Safe on all OSes —
-    // the CLI never opens a UI window, only manipulates BufferedImages.
-    let jarArgs: ReturnType<typeof prepareJarArguments>;
+    let native: string | undefined;
     try {
-      jarArgs = prepareJarArguments(args, _javaEnv());
+      native = _nativeExecutable();
     } catch (err) {
       return reject(err);
     }
-    const commandArgs = [
-      '-Djava.awt.headless=true',
-      '-Dapple.awt.UIElement=true',
-      ...UTF8_JVM_OPTIONS,
-      '-jar',
-      jarPath,
-      ...jarArgs.args,
-    ];
+
+    let command: string;
+    let commandArgs: string[];
+    let jarArgs: ReturnType<typeof prepareJarArguments>;
+    if (native) {
+      // The executable is built with UTF-8 file-name and console encodings
+      // whatever the locale, so it needs no JVM options or locale override.
+      // Windows still mangles a non-ASCII command line, so such arguments
+      // travel through the same UTF-8 file.
+      try {
+        jarArgs = prepareJarArguments(args, undefined);
+      } catch (err) {
+        return reject(err);
+      }
+      command = native;
+      commandArgs = jarArgs.args;
+    } else {
+      const jarPath = path.join(__dirname, '..', 'lib', JAR_NAME);
+
+      if (!fs.existsSync(jarPath)) {
+        return reject(
+          new Error(`JAR file not found at ${jarPath}. Please run the build script first.`),
+        );
+      }
+
+      command = 'java';
+      // Force headless AWT so macOS doesn't surface a Dock icon (and steal focus)
+      // every time the JVM touches ImageIO/PDFBox rendering. Safe on all OSes —
+      // the CLI never opens a UI window, only manipulates BufferedImages.
+      try {
+        jarArgs = prepareJarArguments(args, _javaEnv());
+      } catch (err) {
+        return reject(err);
+      }
+      commandArgs = [
+        '-Djava.awt.headless=true',
+        '-Dapple.awt.UIElement=true',
+        ...UTF8_JVM_OPTIONS,
+        '-jar',
+        jarPath,
+        ...jarArgs.args,
+      ];
+    }
 
     const javaEnv = jarArgs.env;
     const javaProcess = javaEnv ? spawn(command, commandArgs, { env: javaEnv }) : spawn(command, commandArgs);
@@ -214,10 +262,12 @@ function executeJar(args: string[], executionOptions: JarExecutionOptions = {}):
 
     javaProcess.on('error', (err: Error) => {
       jarArgs.cleanup();
-      if (err.message.includes('ENOENT')) {
+      if (err.message.includes('ENOENT') && !native) {
         reject(
           new Error(
-            "'java' command not found. Please ensure Java is installed and in your system's PATH.",
+            "'java' command not found. Please ensure Java is installed and in your system's PATH, " +
+              `or set ${NATIVE_ENV} to a native opendataloader-pdf executable ` +
+              '(from the GitHub release archives) to run without Java.',
           ),
         );
       } else {

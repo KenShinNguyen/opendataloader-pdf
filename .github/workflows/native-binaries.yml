@@ -129,6 +129,19 @@ jobs:
           "$exe" -f markdown -o "$dir/out" samples/pdf/lorem.pdf
           test -s "$dir/out/lorem.md"
 
+      # native-image fixes the file-name encoding when it builds; a build under
+      # a non-UTF-8 locale would make every Vietnamese file name unreadable.
+      # (Windows passes such names through an arguments file, tested in the wrappers.)
+      - name: Smoke test a Vietnamese file name under the POSIX locale
+        if: runner.os != 'Windows'
+        run: |
+          dir="$RUNNER_TEMP/smoke-vi"
+          mkdir -p "$dir"
+          cp samples/pdf/lorem.pdf "$dir/Báo cáo tài chính.pdf"
+          LC_ALL=C LANG=C "$RUNNER_TEMP/smoke/$ARCHIVE_BASE/opendataloader-pdf" \
+            -f markdown -o "$dir/out" "$dir/Báo cáo tài chính.pdf"
+          test -s "$dir/out/Báo cáo tài chính.md"
+
       - name: Keep archive as workflow artifact
         uses: actions/upload-artifact@v7
         with:

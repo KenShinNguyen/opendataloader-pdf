@@ -230,6 +230,15 @@ jobs:
           ./scripts/verify-native.sh "$RUNNER_TEMP/bench/pdfs" -- -f json,markdown,html,text --table-method cluster
           ./scripts/verify-native.sh samples/pdf -- -f json,markdown,html,text,pdf --image-output external
 
+      - name: Native executable reads a Vietnamese file name under the POSIX locale
+        run: |
+          dir="$RUNNER_TEMP/vi"
+          mkdir -p "$dir"
+          cp samples/pdf/lorem.pdf "$dir/Báo cáo tài chính.pdf"
+          LC_ALL=C LANG=C java/opendataloader-pdf-cli/target/opendataloader-pdf \
+            -f markdown -o "$dir/out" "$dir/Báo cáo tài chính.pdf"
+          test -s "$dir/out/Báo cáo tài chính.md"
+
   benchmark:
     needs: test
     runs-on: ubuntu-latest
