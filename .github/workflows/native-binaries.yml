@@ -7,6 +7,8 @@ name: Native binaries
 # release.yml calls this after a tag is published, with upload-to-release on.
 # Run it from the Actions tab (Run workflow) to build every platform without
 # releasing anything: the archives are then kept as workflow artifacts.
+# Give it a release tag to build that tag's code and attach the archives to its
+# release instead (e.g. platform macos-arm64 when only that build is missing).
 # A pull request that changes this file runs it too.
 
 on:
@@ -26,6 +28,14 @@ on:
         description: 'Version the binaries are built as'
         type: string
         default: '0.0.0'
+      release-tag:
+        description: 'Release tag (e.g. v1.2.3) to build and attach the archives to; empty = artifacts only'
+        type: string
+        default: ''
+      platform:
+        description: 'Only this platform (linux-x64, linux-arm64, macos-arm64, windows-x64); empty = all'
+        type: string
+        default: ''
   # A change to this workflow builds every platform on its pull request.
   pull_request:
     paths:
@@ -35,7 +45,40 @@ permissions:
   contents: read
 
 jobs:
+  # The platform list, narrowed to one when the dispatch asks for it (a job's
+  # `if` cannot see the matrix, so the matrix itself is filtered here).
+  platforms:
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      include: ${{ steps.list.outputs.include }}
+    steps:
+      - name: List platforms
+        id: list
+        env:
+          ONLY: ${{ inputs.platform }}
+          # macOS: GraalVM Community does not ship AWT for macOS native images;
+          # Liberica NIK (GraalVM-based) does. Its releases lag the newest JDK 21
+          # update, so pin one it has. Intel Macs have no NIK build and use the
+          # JAR. macos-14 rather than macos-latest: the latest image's arm64
+          # pool repeatedly had no runner free for release jobs.
+          ALL: >-
+            [
+            {"platform": "linux-x64", "runner": "ubuntu-latest", "graalvm": "graalvm-community", "java": "21"},
+            {"platform": "linux-arm64", "runner": "ubuntu-24.04-arm", "graalvm": "graalvm-community", "java": "21"},
+            {"platform": "macos-arm64", "runner": "macos-14", "graalvm": "liberica", "java": "21.0.5"},
+            {"platform": "windows-x64", "runner": "windows-latest", "graalvm": "graalvm-community", "java": "21"}
+            ]
+        run: |
+          include=$(jq -c --arg only "$ONLY" '[.[] | select($only == "" or .platform == $only)]' <<< "$ALL")
+          if [[ "$include" == "[]" ]]; then
+            echo "::error::Unknown platform '$ONLY'"
+            exit 1
+          fi
+          echo "include=$include" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: platforms
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -44,37 +87,31 @@ jobs:
       # One platform failing must not cancel the others' uploads.
       fail-fast: false
       matrix:
-        include:
-          - platform: linux-x64
-            runner: ubuntu-latest
-            graalvm: graalvm-community
-            java: '21'
-          - platform: linux-arm64
-            runner: ubuntu-24.04-arm
-            graalvm: graalvm-community
-            java: '21'
-          # GraalVM Community does not ship AWT for macOS native images;
-          # Liberica NIK (GraalVM-based) does. Its releases lag the newest
-          # JDK 21 update, so pin one it has. Intel Macs have no NIK build
-          # here and use the JAR.
-          - platform: macos-arm64
-            runner: macos-latest
-            graalvm: liberica
-            java: '21.0.5'
-          - platform: windows-x64
-            runner: windows-latest
-            graalvm: graalvm-community
-            java: '21'
+        include: ${{ fromJSON(needs.platforms.outputs.include) }}
     defaults:
       run:
         shell: bash
-    env:
-      VERSION: ${{ inputs.version || '0.0.0' }}
-      ARCHIVE_BASE: opendataloader-pdf-${{ inputs.version || '0.0.0' }}-${{ matrix.platform }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # a dispatch for a release builds that tag's code; otherwise the triggering ref
+          ref: ${{ inputs.release-tag || github.ref }}
+
+      - name: Version and archive name
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          version="${INPUT_VERSION:-0.0.0}"
+          # a release dispatch left at the default version takes it from the tag
+          if [[ -n "$RELEASE_TAG" && "$version" == "0.0.0" ]]; then
+            version="${RELEASE_TAG#v}"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ARCHIVE_BASE=opendataloader-pdf-$version-$PLATFORM" >> "$GITHUB_ENV"
 
       - name: Setup GraalVM
         # On Windows this also puts the MSVC toolchain native-image needs on the path.
@@ -169,10 +206,10 @@ jobs:
           retention-days: 14
 
       - name: Attach archive to the release
-        if: inputs.upload-to-release
+        if: inputs.upload-to-release || inputs.release-tag != ''
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ inputs.release-tag || github.ref_name }}
           files: ${{ env.ARCHIVE }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
