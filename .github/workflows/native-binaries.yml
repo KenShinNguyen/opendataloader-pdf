@@ -47,14 +47,21 @@ jobs:
         include:
           - platform: linux-x64
             runner: ubuntu-latest
+            graalvm: graalvm-community
           - platform: linux-arm64
             runner: ubuntu-24.04-arm
+            graalvm: graalvm-community
+          # GraalVM Community does not ship AWT for macOS native images;
+          # Liberica NIK (GraalVM-based) does.
           - platform: macos-arm64
             runner: macos-latest
+            graalvm: liberica
           - platform: macos-x64
             runner: macos-15-intel
+            graalvm: liberica
           - platform: windows-x64
             runner: windows-latest
+            graalvm: graalvm-community
     defaults:
       run:
         shell: bash
@@ -70,7 +77,7 @@ jobs:
         # On Windows this also puts the MSVC toolchain native-image needs on the path.
         uses: graalvm/setup-graalvm@v1
         with:
-          distribution: 'graalvm-community'
+          distribution: ${{ matrix.graalvm }}
           java-version: '21'
           cache: 'maven'
 
@@ -78,36 +85,21 @@ jobs:
         working-directory: java
         run: mvn -B -q versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
 
-      - name: Build JAR and native executable
+      - name: Build JAR
+        working-directory: java
+        run: mvn -B -DskipTests install
+
+      # The committed reachability metadata was traced on Linux; AWT's native
+      # code calls back into Java differently on Windows and macOS. Trace the
+      # samples on this platform too; the native profile picks the result up.
+      - name: Trace this platform's reachability metadata
+        run: ./scripts/trace-native-metadata.sh
+
+      - name: Build native executable
         working-directory: java
         run: mvn -B -Pnative -DskipTests install
 
-      # TEMPORARY: record this platform's reachability metadata (AWT's native
-      # code calls back into Java differently on each OS) to merge into the repo.
-      - name: Trace reachability metadata
-        run: |
-          jar=$(ls java/opendataloader-pdf-cli/target/opendataloader-pdf-cli-*.jar | grep -v original | head -1)
-          out="$RUNNER_TEMP/trace-out"
-          meta="$RUNNER_TEMP/metadata-${{ matrix.platform }}"
-          mkdir -p "$meta"
-          for opts in "-f json,markdown,html,text,pdf --image-output external" \
-                      "-f json,markdown --image-output embedded" \
-                      "-f markdown --markdown-with-html --table-method cluster"; do
-            rm -rf "$out"
-            java -agentlib:native-image-agent=config-merge-dir="$meta" -Djava.awt.headless=true \
-              -jar "$jar" $opts -o "$out" samples/pdf || true
-          done
-          ls -l "$meta"
-
-      - name: Upload traced metadata
-        uses: actions/upload-artifact@v7
-        with:
-          name: metadata-${{ matrix.platform }}
-          path: ${{ runner.temp }}/metadata-${{ matrix.platform }}
-          retention-days: 7
-
-      # The tracing that produced the reachability metadata ran on Linux only, so
-      # compare against the JAR on every platform before anything is shipped.
+      # Compare against the JAR on every platform before anything is shipped.
       - name: Compare native output with the JAR's
         run: ./scripts/verify-native.sh samples/pdf -- -f json,markdown,html,text --image-output external
 

@@ -168,6 +168,10 @@
                             <mainClass>org.opendataloader.pdf.cli.CLIMain</mainClass>
                             <classpath>
                                 <param>${project.build.directory}/${project.build.finalName}.jar</param>
+                                <!-- extra reachability metadata traced on the build machine itself
+                                     (META-INF/native-image/... inside it), if any: AWT's native code
+                                     calls back into Java differently on each OS. See native-binaries.yml. -->
+                                <param>${project.build.directory}/platform-metadata</param>
                             </classpath>
                             <!-- shared GraalVM metadata would add configuration for libraries
                                  the recorded runs never reached; keep the image to what was tested -->
