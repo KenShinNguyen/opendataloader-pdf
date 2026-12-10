@@ -67,7 +67,9 @@ COUNT=$(find "$WORK/jvm" -type f ! -name '*_annotated.pdf' | wc -l)
 if diff -rq -x '*_annotated.pdf' "$WORK/jvm" "$WORK/native" > "$WORK/diff.txt"; then
     echo "OK: $COUNT output files identical (JAR vs native), both exited with $JVM_STATUS"
 else
-    echo "Error: native output differs from the JAR's:" >&2
+    echo "Error: native output differs from the JAR's ($(wc -l < "$WORK/diff.txt") differences):" >&2
     head -20 "$WORK/diff.txt" >&2
+    echo "--- native executable log (last 40 lines):" >&2
+    tail -40 "$WORK/native.log" >&2
     exit 1
 fi
