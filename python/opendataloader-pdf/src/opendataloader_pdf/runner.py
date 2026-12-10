@@ -13,6 +13,10 @@ from typing import Dict, Iterator, List, Optional, Tuple
 # The consistent name of the JAR file bundled with the package
 _JAR_NAME = "opendataloader-pdf-cli.jar"
 
+# Path of a native executable of the CLI (from a GitHub release archive). When
+# set, it runs instead of the bundled JAR, so Java is not needed.
+_NATIVE_ENV = "OPENDATALOADER_PDF_NATIVE"
+
 # Names a UTF-8 JSON file holding the JAR's arguments; read by the JAR's
 # WrapperArguments when it is started with no command-line arguments.
 _ARGS_FILE_ENV = "OPENDATALOADER_PDF_ARGS_FILE"
@@ -157,9 +161,36 @@ def _run_command(
         return captured_output
 
 
+def _native_executable() -> Optional[str]:
+    """The native executable named by OPENDATALOADER_PDF_NATIVE, if any."""
+    path = os.environ.get(_NATIVE_ENV)
+    if not path:
+        return None
+    if not os.path.isfile(path):
+        raise FileNotFoundError(
+            f"{_NATIVE_ENV} is set to {path!r}, which is not a file. Point it at "
+            "the opendataloader-pdf executable from a release archive, or unset "
+            "it to use Java."
+        )
+    return path
+
+
 def run_jar(args: List[str], quiet: bool = False) -> str:
-    """Run the opendataloader-pdf JAR with the given arguments."""
+    """Run the opendataloader-pdf CLI with the given arguments.
+
+    Uses the native executable named by OPENDATALOADER_PDF_NATIVE when that is
+    set, and otherwise the bundled JAR with ``java``.
+    """
+    native = _native_executable()
     try:
+        if native is not None:
+            # The executable is built with UTF-8 file-name and console
+            # encodings whatever the locale, so it needs no JVM options or
+            # locale override. Windows still mangles a non-ASCII command line,
+            # so such arguments travel through the same UTF-8 file.
+            with _jar_arguments(args, None) as (cli_args, env):
+                return _run_command([native, *cli_args], env, quiet)
+
         # Access the embedded JAR inside the package
         jar_ref = resources.files("opendataloader_pdf").joinpath("jar", _JAR_NAME)
         with resources.as_file(jar_ref) as jar_path:
@@ -180,11 +211,14 @@ def run_jar(args: List[str], quiet: bool = False) -> str:
                 return _run_command(command, env, quiet)
 
     except FileNotFoundError:
-        print(
-            "Error: 'java' command not found. Please ensure Java is installed "
-            "and in your system's PATH.",
-            file=sys.stderr,
-        )
+        if native is None:
+            print(
+                "Error: 'java' command not found. Please ensure Java is installed "
+                "and in your system's PATH, or set "
+                f"{_NATIVE_ENV} to a native opendataloader-pdf executable "
+                "(from the GitHub release archives) to run without Java.",
+                file=sys.stderr,
+            )
         raise
 
     except subprocess.CalledProcessError as error:

@@ -44,6 +44,8 @@ key-differentiators: [benchmark #1 PDF parser, deterministic output, bounding bo
 **Requires**: Java 11+ and Python 3.10+ ([Node.js](https://opendataloader.org/docs/quick-start-nodejs) | [Java](https://opendataloader.org/docs/quick-start-java) also available)
 
 > Before you start: run `java -version`. If not found, install JDK 11+ from [Adoptium](https://adoptium.net/).
+>
+> **No Java?** Each [GitHub release](https://github.com/opendataloader-project/opendataloader-pdf/releases) also has a native executable for Linux, macOS (Apple silicon) and Windows. Unpack the archive of the same version as your package, keep its files together, and set `OPENDATALOADER_PDF_NATIVE` to the `opendataloader-pdf` executable inside; the Python and Node.js packages then run it instead of Java. It also starts far faster (about 40 ms against 600 ms), which helps when you call `convert()` many times. The executables are not signed: if macOS refuses to open one downloaded with a browser, run `xattr -dr com.apple.quarantine <unpacked folder>`.
 
 ```bash
 pip install -U opendataloader-pdf
