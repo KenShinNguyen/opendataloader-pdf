@@ -60,13 +60,13 @@ jobs:
           # macOS: GraalVM Community does not ship AWT for macOS native images;
           # Liberica NIK (GraalVM-based) does. Its releases lag the newest JDK 21
           # update, so pin one it has. Intel Macs have no NIK build and use the
-          # JAR. macos-14 rather than macos-latest: the latest image's arm64
+          # JAR. macos-15 rather than macos-latest (macOS 26): the latest image's arm64
           # pool repeatedly had no runner free for release jobs.
           ALL: >-
             [
             {"platform": "linux-x64", "runner": "ubuntu-latest", "graalvm": "graalvm-community", "java": "21"},
             {"platform": "linux-arm64", "runner": "ubuntu-24.04-arm", "graalvm": "graalvm-community", "java": "21"},
-            {"platform": "macos-arm64", "runner": "macos-14", "graalvm": "liberica", "java": "21.0.5"},
+            {"platform": "macos-arm64", "runner": "macos-15", "graalvm": "liberica", "java": "21.0.5"},
             {"platform": "windows-x64", "runner": "windows-latest", "graalvm": "graalvm-community", "java": "21"}
             ]
         run: |
