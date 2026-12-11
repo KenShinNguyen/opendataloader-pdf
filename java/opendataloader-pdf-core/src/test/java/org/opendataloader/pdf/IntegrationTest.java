@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import org.opendataloader.pdf.processors.DocumentProcessor;
 import org.opendataloader.pdf.api.Config;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -39,25 +40,35 @@ public class IntegrationTest {
                 Arguments.of("lorem.pdf"));
     }
 
+    @TempDir
+    Path tempDir;
+
     @ParameterizedTest(name = "{index}: ({0}) => {0}")
     @MethodSource("integrationTestParams")
     public void test(String fileName) throws IOException {
-        Path pdfPath = Paths.get("../../samples/pdf", fileName);
-        Path jsonPath = Paths.get("../../samples/json", fileName.replace(".pdf", ".json"));
-        File pdfFile = pdfPath.toFile();
-        File jsonFile = jsonPath.toFile();
+        String jsonName = fileName.replace(".pdf", ".json");
+        File pdfFile = Paths.get("../../samples/pdf", fileName).toFile();
+        File expectedJson = Paths.get("../../samples/json", jsonName).toFile();
 
+        // Write into a temp folder: writing into samples/json would overwrite the
+        // reference file and then compare it with itself.
         Config config = new Config();
-        config.setOutputFolder("../../samples/json");
+        config.setOutputFolder(tempDir.toString());
         DocumentProcessor.processFile(pdfFile.getAbsolutePath(), config);
 
-        Path resultPath = Paths.get("../../samples/json", fileName.replace(".pdf", ".json"));
-        File resultJson = resultPath.toFile();
+        File resultJson = tempDir.resolve(jsonName).toFile();
+        Assertions.assertTrue(resultJson.isFile(), "No JSON output at " + resultJson);
 
         ObjectMapper mapper = new ObjectMapper();
-        JsonNode tree1 = mapper.readTree(new FileInputStream(jsonFile));
-        JsonNode tree2 = mapper.readTree(new FileInputStream(resultJson));
-        checkJsonNodes(tree1, tree2);
+        JsonNode expected;
+        JsonNode actual;
+        try (FileInputStream in = new FileInputStream(expectedJson)) {
+            expected = mapper.readTree(in);
+        }
+        try (FileInputStream in = new FileInputStream(resultJson)) {
+            actual = mapper.readTree(in);
+        }
+        checkJsonNodes(expected, actual);
     }
 
     private static void checkJsonNodes(JsonNode node1, JsonNode node2) {
