@@ -112,3 +112,10 @@ Convert a PDF file to the specified format.
 ## License
 
 Apache-2.0
+
+## Test this checkout
+
+From the repository root, build the Java and Python packages first (or run
+`./scripts/build-all.sh`), then run `bash scripts/test-mcp.sh`. This builds the
+MCP wheel and exercises it with the PDF wrapper wheel from the same checkout,
+not the published wrapper on PyPI. Requires Python 3.10+ and `uv`.
