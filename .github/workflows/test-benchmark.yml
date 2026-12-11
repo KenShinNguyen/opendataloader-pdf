@@ -99,6 +99,9 @@ jobs:
       - name: Build & Test All
         run: ./scripts/build-all.sh
 
+      - name: Build and test MCP against the wheel from this checkout
+        run: bash scripts/test-mcp.sh
+
       - name: Install opendataloader-pdf CLI
         # --system installs into the setup-python interpreter; without it (or an
         # active venv) `uv pip install` aborts with "No virtual environment found".

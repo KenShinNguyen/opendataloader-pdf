@@ -10,6 +10,9 @@ dependencies = [
     "opendataloader-pdf",
 ]
 
+[dependency-groups]
+dev = ["pytest>=9.0.3,<10"]
+
 [project.scripts]
 opendataloader-pdf-mcp = "opendataloader_pdf_mcp.server:main"
 
