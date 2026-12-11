@@ -63,7 +63,7 @@
         <!-- Pinned here rather than inherited from wcag-algorithms (3.0.4 there). -->
         <pdfbox.version>3.0.8</pdfbox.version>
         <jbig2.imageio.version>3.0.5</jbig2.imageio.version>
-        <jackson.databind.version>2.22.1</jackson.databind.version>
+        <jackson.databind.version>2.22.4</jackson.databind.version>
         <junit.jupiter.version>6.1.2</junit.jupiter.version>
         <assertj.version>3.27.7</assertj.version>
         <okhttp.version>5.4.0</okhttp.version>
