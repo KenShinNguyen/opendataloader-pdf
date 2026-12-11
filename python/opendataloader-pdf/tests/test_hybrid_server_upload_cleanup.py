@@ -12,6 +12,7 @@ These tests drive the endpoint callables directly with an ``UploadFile`` whose
 
 import asyncio
 import tempfile
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -100,3 +101,49 @@ def test_profile_endpoint_enforces_max_file_size(hybrid_server_module):
 
     assert response.status_code == 413
     assert not (_temp_pdfs() - before)
+
+
+@pytest.mark.parametrize("path", ["/v1/convert/file", "/v1/profile/file"])
+def test_worker_keeps_upload_until_finished_after_cancellation(hybrid_server_module, path):
+    """A cancelled request must not unlink a PDF still owned by a worker."""
+    from io import BytesIO
+
+    from starlette.datastructures import UploadFile
+
+    async def exercise():
+        started = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+        observed = {}
+
+        def convert(filename, **kwargs):
+            observed["path"] = Path(filename)
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(5):
+                raise RuntimeError("test did not release worker")
+            observed["content"] = Path(filename).read_bytes()
+            return MagicMock()
+
+        converter = MagicMock()
+        converter.convert = convert
+        app = hybrid_server_module.create_app()
+        with patch.object(hybrid_server_module, "converter", converter), patch.object(
+            hybrid_server_module, "create_converter", return_value=converter
+        ):
+            upload = UploadFile(BytesIO(b"test contents"), filename="sample.pdf")
+            task = asyncio.create_task(_endpoint(app, path)(upload, **_EXTRA_KWARGS[path]))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                assert observed["path"].is_file()
+            finally:
+                release.set()
+                await upload.close()
+        return observed
+
+    # asyncio.run joins the default executor, including detached workers.
+    observed = asyncio.run(exercise())
+    assert observed["content"] == b"test contents"
+    assert not observed["path"].exists()

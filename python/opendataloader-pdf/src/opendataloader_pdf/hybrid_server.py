@@ -228,6 +228,42 @@ def _unlink_quietly(path: Optional[str]) -> None:
         logger.warning("Could not remove temporary upload file %s", path)
 
 
+class _UploadLifetime:
+    """Keep the temp PDF alive for worker threads after request cancellation."""
+
+    def __init__(self, path):
+        self._path = path
+        self._lock = threading.Lock()
+        self._users = 0
+        self._closed = False
+
+    def run(self, fn):
+        # Called in the executor: cancellation can happen before this starts.
+        with self._lock:
+            if self._closed:
+                raise asyncio.CancelledError()
+            self._users += 1
+        try:
+            return fn()
+        finally:
+            with self._lock:
+                self._users -= 1
+                remove = self._closed and self._users == 0
+            if remove:
+                _unlink_quietly(self._path)
+
+    def close(self):
+        # The event loop must not wait for the converter; the final user
+        # performs cleanup if it is still reading (important on Windows).
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            remove = self._users == 0
+        if remove:
+            _unlink_quietly(self._path)
+
+
 async def _stream_upload_to_temp(upload, max_file_size: int) -> str:
     """Stream an uploaded PDF to a temp file and return its path.
 
@@ -889,6 +925,7 @@ def create_app(
                 status_code=413,
             )
 
+        lifetime = _UploadLifetime(tmp_path)
         try:
             def _do_convert():
                 with _convert_lock:
@@ -899,7 +936,7 @@ def create_app(
                         res = converter.convert(tmp_path)
                     return res, time.perf_counter() - t0
 
-            result, processing_time = await asyncio.to_thread(_do_convert)
+            result, processing_time = await asyncio.to_thread(lifetime.run, _do_convert)
 
             # Export to JSON (DoclingDocument format)
             json_content = result.document.export_to_dict()
@@ -954,7 +991,7 @@ def create_app(
                 status_code=500,
             )
         finally:
-            _unlink_quietly(tmp_path)
+            lifetime.close()
 
     def _ensure_profile_converters():
         """Lazily initialize profile converters on first use."""
@@ -1001,6 +1038,7 @@ def create_app(
                 status_code=413,
             )
 
+        lifetime = _UploadLifetime(tmp_path)
         try:
             results = {}
             for profile_name, conv in profile_converters.items():
@@ -1010,7 +1048,7 @@ def create_app(
                         res = c.convert(tmp_path)
                         return res, time.perf_counter() - t0
 
-                result, wall_time = await asyncio.to_thread(_run)
+                result, wall_time = await asyncio.to_thread(lifetime.run, _run)
                 timings = extract_timings(result)
 
                 # Count pictures and formulas
@@ -1045,7 +1083,7 @@ def create_app(
                 status_code=500,
             )
         finally:
-            _unlink_quietly(tmp_path)
+            lifetime.close()
 
     return app
 
