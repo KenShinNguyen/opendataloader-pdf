@@ -464,6 +464,10 @@ public class DocumentProcessor {
                 })
             ).get();
 
+            if (structured) {
+                HeadingStructureProcessor.mergeChapterNumbersAndRepairSpacing(contents);
+            }
+
             // Sequential ID assignment (must be in page order, before CaptionProcessor)
             for (int pageNumber = 0; pageNumber < totalPages; pageNumber++) {
                 if (shouldProcessPage(pageNumber, pagesToProcess)) {
@@ -486,6 +490,7 @@ public class DocumentProcessor {
                 ListProcessor.checkNeighborLists(contents);
                 TableBorderProcessor.checkNeighborTables(contents);
                 HeadingProcessor.detectHeadingsLevels();
+                HeadingStructureProcessor.relevelHeadings(contents);
                 LevelProcessor.detectLevels(contents);
             }
         } catch (Exception e) {
