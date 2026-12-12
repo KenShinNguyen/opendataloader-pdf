@@ -33,6 +33,7 @@ def convert(
     pages: Optional[str] = None,
     include_header_footer: bool = False,
     detect_strikethrough: bool = False,
+    zip_output: bool = False,
     hybrid: Optional[str] = None,
     hybrid_mode: Optional[str] = None,
     hybrid_url: Optional[str] = None,
@@ -72,6 +73,7 @@ def convert(
         pages: Pages to extract (e.g., "1,3,5-7"). Default: all pages
         include_header_footer: Include page headers and footers in output
         detect_strikethrough: Detect strikethrough text and wrap with ~~ in Markdown output or <del></del> tag in HTML output (experimental)
+        zip_output: Also pack each document's output files and its images folder into <name>.zip in the output folder
         hybrid: Hybrid backend (requires a running server). Quick start: pip install "opendataloader-pdf[hybrid]" && opendataloader-pdf-hybrid --port 5002. For remote servers use --hybrid-url. Values: off (default), docling-fast, hancom-ai. Ignored when --use-struct-tree is set on a tagged PDF (structure tree takes precedence)
         hybrid_mode: Hybrid triage mode. Values: auto (default, dynamic triage), full (skip triage, all pages to backend)
         hybrid_url: Hybrid backend server URL (overrides default)
@@ -143,6 +145,8 @@ def convert(
         args.append("--include-header-footer")
     if detect_strikethrough:
         args.append("--detect-strikethrough")
+    if zip_output:
+        args.append("--zip-output")
     if hybrid is not None:
         args.extend(["--hybrid", str(hybrid)])
     if hybrid_mode is not None:

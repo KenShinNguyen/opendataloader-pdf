@@ -713,6 +713,46 @@ public class DocumentProcessor {
                 textGenerator.writeToText(contents);
             }
         }
+        if (config.isZipOutput()) {
+            writeZip(inputPdfName, config);
+        }
+    }
+
+    /**
+     * Packs this document's output files - every file in the output folder named after
+     * the input ("book.md", "book.json", ...) and the default images folder
+     * ("book_images/") - into "book.zip", so a converted book with its figures can be
+     * handed on as one file. A custom {@code --image-dir} is shared between documents and
+     * is left out.
+     */
+    static void writeZip(String inputPdfName, Config config) throws IOException {
+        String baseName = FileUtils.getBaseName(Paths.get(inputPdfName).getFileName().toString());
+        java.nio.file.Path outputFolder = Paths.get(config.getOutputFolder());
+        java.nio.file.Path zipPath = outputFolder.resolve(baseName + ".zip");
+        List<java.nio.file.Path> entries = new ArrayList<>();
+        try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(outputFolder)) {
+            files.filter(path -> {
+                String name = path.getFileName().toString();
+                return java.nio.file.Files.isRegularFile(path) && !path.equals(zipPath)
+                        && name.startsWith(baseName + ".") && !name.endsWith(".zip");
+            }).sorted().forEach(entries::add);
+        }
+        java.nio.file.Path imagesFolder = outputFolder.resolve(baseName + MarkdownSyntax.IMAGES_DIRECTORY_SUFFIX);
+        if (java.nio.file.Files.isDirectory(imagesFolder)) {
+            try (java.util.stream.Stream<java.nio.file.Path> images = java.nio.file.Files.walk(imagesFolder)) {
+                images.filter(java.nio.file.Files::isRegularFile).sorted().forEach(entries::add);
+            }
+        }
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(
+                java.nio.file.Files.newOutputStream(zipPath))) {
+            for (java.nio.file.Path entry : entries) {
+                zip.putNextEntry(new java.util.zip.ZipEntry(
+                        outputFolder.relativize(entry).toString().replace(File.separatorChar, '/')));
+                java.nio.file.Files.copy(entry, zip);
+                zip.closeEntry();
+            }
+        }
+        LOGGER.log(Level.INFO, "Created {0}", zipPath);
     }
 
     /**

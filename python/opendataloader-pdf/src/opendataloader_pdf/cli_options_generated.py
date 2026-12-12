@@ -199,6 +199,15 @@ CLI_OPTIONS: List[Dict[str, Any]] = [
         "description": "Detect strikethrough text and wrap with ~~ in Markdown output or <del></del> tag in HTML output (experimental)",
     },
     {
+        "name": "zip-output",
+        "python_name": "zip_output",
+        "short_name": None,
+        "type": "boolean",
+        "required": False,
+        "default": False,
+        "description": "Also pack each document's output files and its images folder into <name>.zip in the output folder",
+    },
+    {
         "name": "hybrid",
         "python_name": "hybrid",
         "short_name": None,

@@ -160,6 +160,8 @@ public class CLIOptions {
     private static final String INCLUDE_HEADER_FOOTER_DESC = "Include page headers and footers in output";
 
     // ===== Detect Strikethrough =====
+    private static final String ZIP_OUTPUT_LONG_OPTION = "zip-output";
+    private static final String ZIP_OUTPUT_DESC = "Also pack each document's output files and its images folder into <name>.zip in the output folder";
     private static final String DETECT_STRIKETHROUGH_LONG_OPTION = "detect-strikethrough";
     private static final String DETECT_STRIKETHROUGH_DESC = "Detect strikethrough text and wrap with ~~ in Markdown output or <del></del> tag in HTML output (experimental)";
 
@@ -275,6 +277,7 @@ public class CLIOptions {
                     INCLUDE_HEADER_FOOTER_DESC, true),
             new OptionDefinition(DETECT_STRIKETHROUGH_LONG_OPTION, null, "boolean", false,
                     DETECT_STRIKETHROUGH_DESC, true),
+            new OptionDefinition(ZIP_OUTPUT_LONG_OPTION, null, "boolean", false, ZIP_OUTPUT_DESC, true),
             new OptionDefinition(HYBRID_LONG_OPTION, null, "string", "off", HYBRID_DESC, true),
             new OptionDefinition(HYBRID_MODE_LONG_OPTION, null, "string", "auto", HYBRID_MODE_DESC, true),
             new OptionDefinition(HYBRID_URL_LONG_OPTION, null, "string", null, HYBRID_URL_DESC, true),
@@ -385,6 +388,9 @@ public class CLIOptions {
         }
         if (commandLine.hasOption(DETECT_STRIKETHROUGH_LONG_OPTION)) {
             config.setDetectStrikethrough(true);
+        }
+        if (commandLine.hasOption(ZIP_OUTPUT_LONG_OPTION)) {
+            config.setZipOutput(true);
         }
         if (commandLine.hasOption(CLIOptions.READING_ORDER_LONG_OPTION)) {
             config.setReadingOrder(commandLine.getOptionValue(CLIOptions.READING_ORDER_LONG_OPTION));
