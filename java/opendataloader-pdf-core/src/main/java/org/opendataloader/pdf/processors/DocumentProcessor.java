@@ -466,6 +466,7 @@ public class DocumentProcessor {
 
             if (structured) {
                 HeadingStructureProcessor.mergeChapterNumbersAndRepairSpacing(contents);
+                PageFurnitureProcessor.processPageFurniture(contents);
             }
 
             // Sequential ID assignment (must be in page order, before CaptionProcessor)
