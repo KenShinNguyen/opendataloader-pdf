@@ -40,6 +40,7 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -119,13 +120,34 @@ public class MarkdownGenerator implements Closeable {
 
     public void writeToMarkdown(List<List<IObject>> contents) {
         try {
+            boolean joinAcrossBreaks = markdownPageSeparator.isEmpty();
+            List<IObject> flat = new ArrayList<>();
+            for (int pageNumber = 0; pageNumber < StaticContainers.getDocument().getNumberOfPages(); pageNumber++) {
+                for (IObject content : contents.get(pageNumber)) {
+                    if (isSupportedContent(content) || content instanceof SemanticHeaderOrFooter) {
+                        flat.add(content);
+                    }
+                }
+            }
+            Set<IObject> consumed = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            int flatIndex = 0;
             for (int pageNumber = 0; pageNumber < StaticContainers.getDocument().getNumberOfPages(); pageNumber++) {
                 if (selectedPageNumbers.isEmpty() || selectedPageNumbers.contains(pageNumber + 1)) {
                     writePageSeparator(pageNumber);
                 }
                 for (IObject content : contents.get(pageNumber)) {
-                    if (!isSupportedContent(content)) {
+                    boolean inFlat = isSupportedContent(content) || content instanceof SemanticHeaderOrFooter;
+                    int index = inFlat ? flatIndex++ : -1;
+                    if (!isSupportedContent(content) || consumed.contains(content)) {
                         continue;
+                    }
+                    if (joinAcrossBreaks && isPlainParagraph(content)) {
+                        String joined = joinBrokenParagraph(flat, index, consumed);
+                        if (joined != null) {
+                            markdownWriter.write(getCorrectMarkdownString(joined));
+                            writeContentsSeparator();
+                            continue;
+                        }
                     }
                     this.write(content);
                     writeContentsSeparator();
@@ -136,6 +158,149 @@ public class MarkdownGenerator implements Closeable {
         } catch (Exception e) {
             LOGGER.log(Level.WARNING, "Unable to create markdown output: " + e.getMessage());
         }
+    }
+
+    /** Elements that may sit between the two halves of a paragraph cut by a page or figure. */
+    private static final int MAX_INTERRUPTIONS = 8;
+    private static final Pattern CAPTION_START = Pattern.compile("(?i)^(figure|fig\\.|table|box|exhibit|chart)\\s+\\d");
+    private static final Pattern NUMBERED_NOTE = Pattern.compile("^\\d{1,3}\\.?\\s");
+
+    /**
+     * A paragraph that a page break, a figure or a block of footnotes cuts in two comes
+     * out of the layout as two paragraphs, the second starting mid-sentence in lower case,
+     * with the footnotes or the figure in between ("...subjective, and" / footnotes /
+     * "fatalistic in their perspective."). This writes the two halves (and any further
+     * continuation) as one paragraph; the interrupting elements are written after it, in
+     * their original order. Returns null when {@code flat.get(index)} is not cut.
+     */
+    private String joinBrokenParagraph(List<IObject> flat, int index, Set<IObject> consumed) {
+        IObject current = flat.get(index);
+        String text = paragraphText((SemanticTextNode) current);
+        boolean joinedAny = false;
+        int position = index;
+        while (endsMidSentence(text)) {
+            int next = findContinuation(flat, position, (SemanticTextNode) current);
+            if (next < 0) {
+                break;
+            }
+            IObject continuation = flat.get(next);
+            text = joinHalves(text, continuationText(continuation));
+            consumed.add(continuation);
+            joinedAny = true;
+            position = next;
+            if (!isPlainParagraph(continuation)) {
+                break;
+            }
+            current = continuation;
+        }
+        return joinedAny ? text : null;
+    }
+
+    private int findContinuation(List<IObject> flat, int index, SemanticTextNode paragraph) {
+        int skipped = 0;
+        for (int i = index + 1; i < flat.size() && skipped <= MAX_INTERRUPTIONS; i++) {
+            IObject candidate = flat.get(i);
+            String continuation = continuationText(candidate);
+            if (continuation != null) {
+                return startsLowerCase(continuation) ? i : -1;
+            }
+            if (!isInterruption(candidate, paragraph)) {
+                return -1;
+            }
+            skipped++;
+        }
+        return -1;
+    }
+
+    /** Text of a paragraph, or of a one-item list made from a continuation line, else null. */
+    private String continuationText(IObject object) {
+        if (isPlainParagraph(object)) {
+            return paragraphText((SemanticTextNode) object);
+        }
+        if (object instanceof PDFList && ((PDFList) object).getNumberOfListItems() == 1) {
+            ListItem item = ((PDFList) object).getListItems().get(0);
+            StringBuilder builder = new StringBuilder();
+            for (TextLine line : item.getLines()) {
+                if (builder.length() > 0) {
+                    builder.append(' ');
+                }
+                getTextFromLineForMarkdown(line, builder);
+            }
+            String value = builder.toString().trim();
+            return startsLowerCase(value) ? value : null;
+        }
+        return null;
+    }
+
+    private boolean isInterruption(IObject object, SemanticTextNode paragraph) {
+        if (object instanceof SemanticHeaderOrFooter || object instanceof ImageChunk
+                || object instanceof SemanticPicture) {
+            return true;
+        }
+        if (object instanceof SemanticHeading || object instanceof TableBorder) {
+            return false;
+        }
+        double bodySize = paragraph.getFontSize();
+        if (object instanceof PDFList) {
+            PDFList list = (PDFList) object;
+            for (ListItem item : list.getListItems()) {
+                if (item.getLinesNumber() == 0 || item.getLines().get(0).getFontSize() >= bodySize * 0.95
+                        || !NUMBERED_NOTE.matcher(item.getLines().get(0).getValue().trim()).find()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (object instanceof SemanticTextNode) {
+            SemanticTextNode node = (SemanticTextNode) object;
+            String value = node.getValue() == null ? "" : node.getValue().trim();
+            if (object instanceof SemanticCaption || CAPTION_START.matcher(value).find()) {
+                return true;
+            }
+            return node.getFontSize() < bodySize * 0.95 && NUMBERED_NOTE.matcher(value).find();
+        }
+        return false;
+    }
+
+    private static boolean isPlainParagraph(IObject object) {
+        return object != null && object.getClass() == SemanticParagraph.class;
+    }
+
+    private String paragraphText(SemanticTextNode node) {
+        return GeneratorUtils.getTextFromTextNode(node, OutputType.MD);
+    }
+
+    private static boolean endsMidSentence(String text) {
+        String trimmed = text == null ? "" : text.stripTrailing();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        char last = trimmed.charAt(trimmed.length() - 1);
+        return Character.isLowerCase(last) || last == ',' || last == ';' || last == '-' || last == '–';
+    }
+
+    private static boolean startsLowerCase(String text) {
+        return text != null && !text.isEmpty() && Character.isLowerCase(text.charAt(0));
+    }
+
+    private static String joinHalves(String first, String second) {
+        String head = first.stripTrailing();
+        if (head.endsWith("-") && head.length() > 1 && Character.isLetter(head.charAt(head.length() - 2))) {
+            int start = head.length() - 1;
+            while (start > 0 && Character.isLetter(head.charAt(start - 1))) {
+                start--;
+            }
+            String before = head.substring(start, head.length() - 1);
+            int end = 0;
+            while (end < second.length() && Character.isLetter(second.charAt(end))) {
+                end++;
+            }
+            if (GeneratorUtils.isEnglishWord(before + second.substring(0, end))) {
+                return head.substring(0, head.length() - 1) + second;
+            }
+            return head + second;
+        }
+        return head + " " + second;
     }
 
     protected void writePageSeparator(int pageNumber) throws IOException {
