@@ -80,11 +80,43 @@
   "name":"org.apache.logging.slf4j.SLF4JProvider"
 },
 {
+  "name":"org.apache.pdfbox.jbig2.segments.EndOfStripe",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
+  "name":"org.apache.pdfbox.jbig2.segments.GenericRefinementRegion",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
   "name":"org.apache.pdfbox.jbig2.segments.GenericRegion",
   "methods":[{"name":"<init>","parameterTypes":[] }]
 },
 {
+  "name":"org.apache.pdfbox.jbig2.segments.HalftoneRegion",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
   "name":"org.apache.pdfbox.jbig2.segments.PageInformation",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
+  "name":"org.apache.pdfbox.jbig2.segments.PatternDictionary",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
+  "name":"org.apache.pdfbox.jbig2.segments.Profiles",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
+  "name":"org.apache.pdfbox.jbig2.segments.SymbolDictionary",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
+  "name":"org.apache.pdfbox.jbig2.segments.Table",
+  "methods":[{"name":"<init>","parameterTypes":[] }]
+},
+{
+  "name":"org.apache.pdfbox.jbig2.segments.TextRegion",
   "methods":[{"name":"<init>","parameterTypes":[] }]
 },
 {
