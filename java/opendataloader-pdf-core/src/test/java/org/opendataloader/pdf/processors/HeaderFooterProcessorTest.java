@@ -270,4 +270,43 @@ public class HeaderFooterProcessorTest {
         Assertions.assertFalse(HeaderFooterProcessor.looksLikeSentence("Page 3."));
         Assertions.assertFalse(HeaderFooterProcessor.looksLikeSentence("222 What role does culture play?"));
     }
+
+    /**
+     * Book footnotes at the foot of two consecutive pages, "5 Merriam-Webster's Collegiate
+     * Dictionary." and "6 Merriam-Webster's Collegiate Dictionary.", look exactly like a
+     * running page number. In a long document a real footer repeats on far more than two
+     * pages, so a pair like this stays in the body.
+     */
+    @Test
+    public void testFootnotesRepeatingOnTwoPagesOfLongDocumentStayInBody() {
+        initContainers();
+        StaticContainers.setKeepLineBreaks(false);
+        List<List<IObject>> contents = new ArrayList<>();
+        for (int page = 0; page < 8; page++) {
+            List<IObject> pageContents = new ArrayList<>();
+            pageContents.add(new TextLine(new TextChunk(new BoundingBox(page, 72.0, 750.0, 400.0, 759.0),
+                (page + 140) + " How do we test the foundation?", 9, 750.0)));
+            for (int line = 0; line < 6; line++) {
+                double y = 720.0 - line * 14;
+                pageContents.add(new TextLine(new TextChunk(new BoundingBox(page, 72.0, y, 500.0, y + 10),
+                    "Body text " + (char) ('a' + page) + line + " with enough words to dominate the page",
+                    10, y)));
+            }
+            if (page == 4 || page == 5) {
+                pageContents.add(new TextLine(new TextChunk(new BoundingBox(page, 72.0, 60.0, 300.0, 68.0),
+                    (page + 1) + " Merriam-Webster’s Collegiate Dictionary.", 8, 60.0)));
+            }
+            contents.add(pageContents);
+        }
+        HeaderFooterProcessor.processHeadersAndFooters(contents, false);
+
+        Assertions.assertTrue(hasHeader(contents), "the running head on every page is still a header");
+        for (int page = 4; page <= 5; page++) {
+            for (IObject object : contents.get(page)) {
+                Assertions.assertFalse(object instanceof SemanticHeaderOrFooter
+                        && ((SemanticHeaderOrFooter) object).getSemanticType() == SemanticType.FOOTER,
+                    "page " + page + ": the footnote must not be removed as a footer");
+            }
+        }
+    }
 }

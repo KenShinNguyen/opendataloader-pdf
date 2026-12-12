@@ -338,7 +338,7 @@ public class DocumentProcessor {
                         propagateState.run();
                         if (shouldProcessPage(pageNumber, pagesToProcess)) {
                             List<IObject> pageContents = ContentFilterProcessor.getFilteredContents(inputPdfName,
-                                (List) pageArtifacts[pageNumber], pageNumber, config);
+                                (List) pageArtifacts[pageNumber], pageNumber, config, true);
                             contents.set(pageNumber, pageContents);
                         } else {
                             contents.set(pageNumber, new ArrayList<>());
@@ -348,6 +348,10 @@ public class DocumentProcessor {
                     }
                 })
             ).get();
+
+            // Unmapped ligature glyphs: resolved once for the whole document, so evidence
+            // from every page about which ligature a glyph is reaches every other page.
+            TextProcessor.replaceUndefinedCharactersInDocument(contents, config.getReplaceInvalidChars());
 
             // Hidden text detection: sequential post-processing (requires ContrastRatioConsumer
             // which renders PDF pages — not safe to parallelize due to per-thread PDF file I/O)
