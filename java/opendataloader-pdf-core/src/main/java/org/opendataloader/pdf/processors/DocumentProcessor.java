@@ -354,6 +354,11 @@ public class DocumentProcessor {
             TextProcessor.replaceUndefinedCharactersInDocument(contents, config.getReplaceInvalidChars());
             TextProcessor.replaceSymbolFontBullets(contents);
             TextProcessor.expandLigatureCharacters(contents);
+            for (List<IObject> pageContents : contents) {
+                if (pageContents != null) {
+                    TextProcessor.mergeImageTiles(pageContents);
+                }
+            }
 
             // Hidden text detection: sequential post-processing (requires ContrastRatioConsumer
             // which renders PDF pages — not safe to parallelize due to per-thread PDF file I/O)

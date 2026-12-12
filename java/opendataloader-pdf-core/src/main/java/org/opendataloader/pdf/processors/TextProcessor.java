@@ -20,6 +20,7 @@ import org.verapdf.gf.model.factory.chunks.ChunkParser;
 import org.verapdf.wcag.algorithms.entities.IObject;
 import org.verapdf.wcag.algorithms.entities.content.ImageChunk;
 import org.verapdf.wcag.algorithms.entities.content.TextChunk;
+import org.verapdf.wcag.algorithms.entities.geometry.BoundingBox;
 import org.verapdf.wcag.algorithms.semanticalgorithms.utils.ChunksMergeUtils;
 import org.verapdf.wcag.algorithms.semanticalgorithms.utils.NodeUtils;
 import org.verapdf.wcag.algorithms.semanticalgorithms.utils.TextChunkUtils;
@@ -419,6 +420,58 @@ public class TextProcessor {
                 }
             }
         }
+    }
+
+    /** Largest gap, in points, between two image tiles that still belong to one picture. */
+    private static final double MAX_IMAGE_TILE_GAP = 2.0;
+    private static final double IMAGE_TILE_EDGE_EPSILON = 1.5;
+
+    /**
+     * Joins images that a PDF stores as several strips of one picture - same left and right
+     * edges and stacked with no gap, or the same top and bottom edges side by side - into a
+     * single image covering them all. A book figure came out as five or eight separate
+     * images ("9 of 10 figures split into pieces"). The joined image has no stream of its
+     * own, so it is rendered from the page area it covers.
+     */
+    public static void mergeImageTiles(List<IObject> contents) {
+        boolean merged = true;
+        while (merged) {
+            merged = false;
+            for (int i = 0; i < contents.size() && !merged; i++) {
+                if (!(contents.get(i) instanceof ImageChunk)) {
+                    continue;
+                }
+                for (int j = i + 1; j < contents.size(); j++) {
+                    if (contents.get(j) instanceof ImageChunk
+                            && areImageTiles((ImageChunk) contents.get(i), (ImageChunk) contents.get(j))) {
+                        BoundingBox union = BoundingBox.union(contents.get(i).getBoundingBox(),
+                                contents.get(j).getBoundingBox());
+                        contents.set(i, new ImageChunk(union));
+                        contents.remove(j);
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean areImageTiles(ImageChunk first, ImageChunk second) {
+        BoundingBox a = first.getBoundingBox();
+        BoundingBox b = second.getBoundingBox();
+        if (!Objects.equals(a.getPageNumber(), b.getPageNumber())) {
+            return false;
+        }
+        boolean sameColumn = Math.abs(a.getLeftX() - b.getLeftX()) <= IMAGE_TILE_EDGE_EPSILON
+                && Math.abs(a.getRightX() - b.getRightX()) <= IMAGE_TILE_EDGE_EPSILON;
+        double verticalGap = Math.max(a.getBottomY(), b.getBottomY()) - Math.min(a.getTopY(), b.getTopY());
+        if (sameColumn && verticalGap <= MAX_IMAGE_TILE_GAP && verticalGap >= -IMAGE_TILE_EDGE_EPSILON) {
+            return true;
+        }
+        boolean sameRow = Math.abs(a.getBottomY() - b.getBottomY()) <= IMAGE_TILE_EDGE_EPSILON
+                && Math.abs(a.getTopY() - b.getTopY()) <= IMAGE_TILE_EDGE_EPSILON;
+        double horizontalGap = Math.max(a.getLeftX(), b.getLeftX()) - Math.min(a.getRightX(), b.getRightX());
+        return sameRow && horizontalGap <= MAX_IMAGE_TILE_GAP && horizontalGap >= -IMAGE_TILE_EDGE_EPSILON;
     }
 
     public static double measureReplacementCharRatio(List<IObject> contents) {
