@@ -439,6 +439,7 @@ public class DocumentProcessor {
                     propagateState.run();
                     List<IObject> pageContents = contents.get(pageNumber);
                     pageContents = ParagraphProcessor.processParagraphs(pageContents);
+                    pageContents = DropCapProcessor.processDropCaps(pageContents);
                     if (structured) {
                         // Pull margin callouts/leader-line markers out before list and
                         // heading detection get a chance to absorb them - both key off
@@ -450,6 +451,7 @@ public class DocumentProcessor {
                         pageContents = extraction.remaining;
                         pageContents = ListProcessor.processListsFromTextNodes(pageContents);
                         HeadingProcessor.processHeadings(pageContents, false);
+                        pageContents = ContentsListProcessor.processContentsLists(pageContents);
                         pageContents.addAll(extraction.annotations);
                     }
                     contents.set(pageNumber, pageContents);
