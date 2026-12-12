@@ -52,6 +52,12 @@ public class ContentFilterProcessor {
      */
     public static List<IObject> getFilteredContents(String inputPdfName, List<IChunk> contents, int pageNumber,
                                                     Config config) throws IOException {
+        List<IObject> pageContents = filterChunks(contents, pageNumber, config);
+        TextProcessor.replaceUndefinedCharacters(pageContents, config.getReplaceInvalidChars());
+        return pageContents;
+    }
+
+    static List<IObject> filterChunks(List<IChunk> contents, int pageNumber, Config config) throws IOException {
         List<IObject> pageContents = new ArrayList<>(contents);
         TextProcessor.removeSameTextChunks(pageContents);
         pageContents = DocumentProcessor.removeNullObjectsFromList(pageContents);
@@ -81,7 +87,6 @@ public class ContentFilterProcessor {
                 + "Text extraction may be incomplete. Consider enabling hybrid OCR fallback with --hybrid docling-fast.",
                 new Object[]{pageNumber + 1, replacementCharRatio});
         }
-        TextProcessor.replaceUndefinedCharacters(pageContents, config.getReplaceInvalidChars());
         processBackgrounds(pageNumber, pageContents);
         return pageContents;
     }

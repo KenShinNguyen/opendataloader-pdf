@@ -31,7 +31,6 @@ import org.verapdf.wcag.algorithms.entities.lists.ListItem;
 import org.verapdf.wcag.algorithms.entities.lists.PDFList;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorder;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderCell;
-import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderRow;
 import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainers;
 import org.verapdf.wcag.algorithms.semanticalgorithms.utils.listLabelsDetection.NumberingStyleNames;
 
@@ -80,6 +79,8 @@ public class MarkdownGenerator implements Closeable {
      * the only case worth escaping.
      */
     private static final Pattern TAG_OPENING = Pattern.compile("<(?=[A-Za-z!/?])");
+    private static final Pattern DOI_FOOTER = Pattern.compile("(?i)^(DOI:\\s*10[.]\\d{4,9}/\\S+)\\s+\\d{1,5}$");
+    private static final Pattern PART_HEADING = Pattern.compile("^(Par)\\s+t(\\s+\\d+)$");
     /**
      * Longest run of digits still reused as a Markdown ordered-list marker. A longer
      * "number" is not numbering, and CommonMark caps ordered-list markers at 9 digits.
@@ -117,14 +118,19 @@ public class MarkdownGenerator implements Closeable {
         this.includeHeaderFooter = config.isIncludeHeaderFooter();
     }
 
+    private final MarkdownTableLayout layout = new MarkdownTableLayout();
+
     public void writeToMarkdown(List<List<IObject>> contents) {
         try {
+            if (!(this instanceof MarkdownHTMLGenerator)) {
+                layout.findContinuations(contents, !markdownPageSeparator.isEmpty() || includeHeaderFooter);
+            }
             for (int pageNumber = 0; pageNumber < StaticContainers.getDocument().getNumberOfPages(); pageNumber++) {
                 if (selectedPageNumbers.isEmpty() || selectedPageNumbers.contains(pageNumber + 1)) {
                     writePageSeparator(pageNumber);
                 }
                 for (IObject content : contents.get(pageNumber)) {
-                    if (!isSupportedContent(content)) {
+                    if (layout.skip(content) || !isSupportedContent(content)) {
                         continue;
                     }
                     this.write(content);
@@ -316,11 +322,14 @@ public class MarkdownGenerator implements Closeable {
     protected void writeList(PDFList list) throws IOException {
         String parentIndent = listIndent;
         for (ListItem item : list.getListItems()) {
-            String itemText = GeneratorUtils.getTextFromLines(item.getLines(), OutputType.MD);
+            String itemText = cleanFooter(GeneratorUtils.getTextFromLines(item.getLines(), OutputType.MD));
             String marker = "";
             if (!isInsideTable()) {
                 marker = listItemMarker(list.getNumberingStyle(), itemText, item.getLabelLength());
-                if (markerReplacesLabel(list.getNumberingStyle(), marker)) {
+                if (itemText.regionMatches(true, 0, "DOI:", 0, 4)
+                        || isProseLabel(list.getNumberingStyle(), itemText, item.getLabelLength())) {
+                    marker = "";
+                } else if (markerReplacesLabel(list.getNumberingStyle(), marker)) {
                     itemText = stripListLabel(itemText, item.getLabelLength());
                 }
                 markdownWriter.write(parentIndent);
@@ -532,6 +541,19 @@ public class MarkdownGenerator implements Closeable {
         }
     }
 
+    private String cleanFooter(String value) {
+        return includeHeaderFooter ? value : DOI_FOOTER.matcher(value).replaceFirst("$1");
+    }
+
+    // The alphabetical label detector occasionally treats a whole word
+    // followed by whitespace as a label, e.g. "as " or "means ".
+    static boolean isProseLabel(String style, String value, int length) {
+        return NumberingStyleNames.ENGLISH_LETTERS.equals(style)
+                && length > 2 && length < value.length()
+                && value.substring(0, length).matches("[a-z]{2,}\\s+")
+                && GeneratorUtils.isEnglishWord(value.substring(0, length).trim());
+    }
+
     protected void writeSemanticTextNode(SemanticTextNode textNode) throws IOException {
         String value = GeneratorUtils.getTextFromTextNode(textNode, OutputType.MD);
         if (StaticContainers.isKeepLineBreaks()) {
@@ -545,9 +567,16 @@ public class MarkdownGenerator implements Closeable {
             value = value.replace(MarkdownSyntax.LINE_BREAK, MarkdownSyntax.SPACE);
         }
 
-        markdownWriter.write(getCorrectMarkdownString(value));
+        if (textNode instanceof SemanticHeading) {
+            value = PART_HEADING.matcher(value).replaceFirst("$1t$2");
+        }
+        // Preserve the literal footnote marker on source credits. Otherwise
+        // CommonMark interprets the credit itself as an unordered list.
+        if (value.startsWith("* Modified from ") || value.startsWith("* Adapted from ") || value.startsWith("* Source:")) {
+            markdownWriter.write("\\");
+        }
+        markdownWriter.write(getCorrectMarkdownString(cleanFooter(value)));
     }
-
 
 
     /**
@@ -573,32 +602,54 @@ public class MarkdownGenerator implements Closeable {
     }
 
     protected void writeTable(TableBorder table) throws IOException {
+        TableBorder previous = layout.header(table);
+        SemanticTextNode group = isInsideTable() || previous != null ? null : MarkdownTableLayout.groupTitle(table);
+        if (group != null) {
+            writeSemanticTextNode(group);
+            writeContentsSeparator();
+        }
         enterTable();
-        for (int rowNumber = 0; rowNumber < table.getNumberOfRows(); rowNumber++) {
-            TableBorderRow row = table.getRow(rowNumber);
+        try {
+            if (previous != null) {
+                int headerRow = MarkdownTableLayout.groupTitle(previous) == null ? 0 : 1;
+                writeRows(previous, headerRow, headerRow + 1, true);
+            }
+            writeRows(table, group == null ? 0 : 1, Integer.MAX_VALUE, previous == null);
+            for (TableBorder next = layout.next(table); next != null; next = layout.next(next)) {
+                writeRows(next, 0, Integer.MAX_VALUE, false);
+            }
+        } finally {
+            leaveTable();
+        }
+    }
+
+    private void writeRows(TableBorder table, int start, int limit, boolean withHeader) throws IOException {
+        int rotation = MarkdownTableLayout.rotation(table);
+        int rows = rotation == 0 ? table.getNumberOfRows() : table.getNumberOfColumns();
+        int cols = rotation == 0 ? table.getNumberOfColumns() : table.getNumberOfRows();
+        for (int r = start; r < Math.min(rows, limit); r++) {
             markdownWriter.write(MarkdownSyntax.TABLE_COLUMN_SEPARATOR);
-            for (int colNumber = 0; colNumber < table.getNumberOfColumns(); colNumber++) {
-                TableBorderCell cell = row.getCell(colNumber);
-                if (cell.getRowNumber() == rowNumber && cell.getColNumber() == colNumber) {
-                    List<IObject> cellContents = cell.getContents();
-                    writeContents(cellContents, true);
+            for (int c = 0; c < cols; c++) {
+                int sourceRow = rotation == 0 ? r : rotation > 0 ? cols - 1 - c : c;
+                int sourceCol = rotation == 0 ? c : rotation > 0 ? r : rows - 1 - r;
+                TableBorderCell cell = table.getCell(sourceRow, sourceCol);
+                if (cell.getRowNumber() == sourceRow && cell.getColNumber() == sourceCol) {
+                    writeContents(cell.getContents(), true);
                 } else {
                     writeSpace();
                 }
                 markdownWriter.write(MarkdownSyntax.TABLE_COLUMN_SEPARATOR);
             }
             markdownWriter.write(MarkdownSyntax.LINE_BREAK);
-            //Due to markdown syntax we have to separate column headers
-            if (rowNumber == 0) {
+            if (withHeader && r == start) {
                 markdownWriter.write(MarkdownSyntax.TABLE_COLUMN_SEPARATOR);
-                for (int i = 0; i < table.getNumberOfColumns(); i++) {
+                for (int c = 0; c < cols; c++) {
                     markdownWriter.write(MarkdownSyntax.TABLE_HEADER_SEPARATOR);
                     markdownWriter.write(MarkdownSyntax.TABLE_COLUMN_SEPARATOR);
                 }
                 markdownWriter.write(MarkdownSyntax.LINE_BREAK);
             }
         }
-        leaveTable();
     }
 
     protected void writeContents(List<IObject> contents, boolean isTable) throws IOException {
@@ -629,8 +680,27 @@ public class MarkdownGenerator implements Closeable {
         }
     }
 
+    private static final Pattern NOTE_START = Pattern.compile("^\\s*(\\d{1,3})\\s+\\p{Lu}");
+
     protected void writeParagraph(SemanticParagraph textNode) throws IOException {
+        if (!isInsideTable() && textNode.getLinesNumber() == 2) {
+            TextLine first = textNode.getFirstLine();
+            TextLine last = textNode.getLastLine();
+            Matcher above = NOTE_START.matcher(first.getValue());
+            Matcher below = NOTE_START.matcher(last.getValue());
+            if (above.find() && below.find() && first.getValue().trim().endsWith(".")
+                    && Integer.parseInt(above.group(1)) + 1 == Integer.parseInt(below.group(1))) {
+                writeSingleLine(first);
+                writeContentsSeparator();
+                writeSingleLine(last);
+                return;
+            }
+        }
         writeSemanticTextNode(textNode);
+    }
+
+    private void writeSingleLine(TextLine line) throws IOException {
+        markdownWriter.write(getCorrectMarkdownString(GeneratorUtils.getTextFromLines(List.of(line), OutputType.MD)));
     }
 
     /**
@@ -653,10 +723,25 @@ public class MarkdownGenerator implements Closeable {
         if (!isInsideTable()) {
             // Cap heading level to 1-6 per Markdown specification
             int headingLevel = Math.min(6, Math.max(1, heading.getHeadingLevel()));
-            for (int i = 0; i < headingLevel; i++) {
-                markdownWriter.write(MarkdownSyntax.HEADING_LEVEL);
-            }
+            markdownWriter.write(MarkdownSyntax.HEADING_LEVEL.repeat(headingLevel));
             markdownWriter.write(MarkdownSyntax.SPACE);
+            if (heading.getLinesNumber() == 2) {
+                TextLine title = heading.getFirstLine();
+                TextLine subtitle = heading.getLastLine();
+                // Two adjacent headings in distinct faces can share the same
+                // nominal size and weight in a subset font.
+                if (title.getBottomY() - subtitle.getTopY() >= 0.8 * title.getFontSize()
+                        && Math.abs(title.getLeftX() - subtitle.getLeftX()) < 1.0
+                        && !java.util.Objects.equals(title.getFirstTextChunk().getFontName(),
+                                subtitle.getFirstTextChunk().getFontName())) {
+                    writeSingleLine(title);
+                    writeContentsSeparator();
+                    markdownWriter.write(MarkdownSyntax.HEADING_LEVEL.repeat(Math.min(6, headingLevel + 1)));
+                    markdownWriter.write(MarkdownSyntax.SPACE);
+                    writeSingleLine(subtitle);
+                    return;
+                }
+            }
         }
         writeSemanticTextNode(heading);
     }
@@ -718,7 +803,10 @@ public class MarkdownGenerator implements Closeable {
     public static void getTextFromLineForMarkdown(TextLine line, StringBuilder stringBuilder) {
         boolean first = true;
         for (TextChunk chunk : line.getTextChunks()) {
-            String value = chunk.getValue();
+            // Expand presentation ligatures before dictionary-based line joins.
+            // Full NFKC would also change unrelated symbols such as ™.
+            String value = chunk.getValue().replace("ﬁ", "fi").replace("ﬂ", "fl")
+                    .replace("ﬀ", "ff").replace("ﬃ", "ffi").replace("ﬄ", "ffl");
             // Matches the space the semantic layer inserts between chunks on a line that
             // don't already carry one at the boundary (SemanticTextNode.getValue()'s own
             // join) - without it, a line split into more than one chunk, e.g. by a font or

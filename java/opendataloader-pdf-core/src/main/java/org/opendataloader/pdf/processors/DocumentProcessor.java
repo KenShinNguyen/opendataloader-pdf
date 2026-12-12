@@ -337,7 +337,7 @@ public class DocumentProcessor {
                     try {
                         propagateState.run();
                         if (shouldProcessPage(pageNumber, pagesToProcess)) {
-                            List<IObject> pageContents = ContentFilterProcessor.getFilteredContents(inputPdfName,
+                            List<IObject> pageContents = ContentFilterProcessor.filterChunks(
                                 (List) pageArtifacts[pageNumber], pageNumber, config);
                             contents.set(pageNumber, pageContents);
                         } else {
@@ -348,6 +348,13 @@ public class DocumentProcessor {
                     }
                 })
             ).get();
+
+            // Learn only from selected pages, before replacing unmapped glyphs
+            // with the caller's fallback (often a literal question mark).
+            LigatureEvidence.recover(contents);
+            for (List<IObject> page : contents) {
+                TextProcessor.replaceUndefinedCharacters(page, config.getReplaceInvalidChars());
+            }
 
             // Hidden text detection: sequential post-processing (requires ContrastRatioConsumer
             // which renders PDF pages — not safe to parallelize due to per-thread PDF file I/O)
@@ -394,6 +401,7 @@ public class DocumentProcessor {
                         pageContents = SpecialTableProcessor.detectSpecialTables(pageContents);
                     }
                     pageContents = TextLineProcessor.processTextLines(pageContents);
+                    TextLineProcessor.restoreSymbolBullets(pageContents);
                     contents.set(pageNumber, pageContents);
                 })
             ).get();
@@ -461,6 +469,10 @@ public class DocumentProcessor {
             // Sequential ID assignment (must be in page order, before CaptionProcessor)
             for (int pageNumber = 0; pageNumber < totalPages; pageNumber++) {
                 if (shouldProcessPage(pageNumber, pagesToProcess)) {
+                    // Tagged output needs each original XObject's stream identity.
+                    if (!config.isGenerateTaggedPDF()) {
+                        CaptionProcessor.mergeFigureTiles(contents.get(pageNumber));
+                    }
                     setIDs(contents.get(pageNumber));
                 }
             }

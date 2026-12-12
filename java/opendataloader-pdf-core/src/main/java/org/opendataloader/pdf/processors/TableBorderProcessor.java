@@ -92,6 +92,11 @@ public class TableBorderProcessor {
                     }
                     if (content instanceof TextChunk) {
                         TextChunk textChunk = (TextChunk) content;
+                        // The range helpers clip along X, but vertical glyph advances
+                        // are Y coordinates. A contained run has no outside fragments.
+                        if (textChunk.isVerticalText() && tableBorder.getBoundingBox().contains(textChunk.getBoundingBox())) {
+                            continue;
+                        }
                         TextChunk textChunkPart = getTextChunkPartBeforeTable(textChunk, tableBorder);
                         if (textChunkPart != null && !textChunkPart.isEmpty() && !textChunkPart.isWhiteSpaceChunk()) {
                             newContents.add(textChunkPart);
