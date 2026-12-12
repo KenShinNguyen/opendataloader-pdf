@@ -119,3 +119,6 @@ From the repository root, build the Java and Python packages first (or run
 `./scripts/build-all.sh`), then run `bash scripts/test-mcp.sh`. This builds the
 MCP wheel and exercises it with the PDF wrapper wheel from the same checkout,
 not the published wrapper on PyPI. Requires Python 3.10+ and `uv`.
+
+Both Test & Benchmark and Release run this check after building the wrapper.
+A failed MCP check stops the release before any packages or archives are published.
