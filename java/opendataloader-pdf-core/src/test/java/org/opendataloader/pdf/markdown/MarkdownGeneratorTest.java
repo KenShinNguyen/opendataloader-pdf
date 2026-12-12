@@ -19,7 +19,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.opendataloader.pdf.api.Config;
+import org.verapdf.wcag.algorithms.entities.SemanticHeading;
+import org.verapdf.wcag.algorithms.entities.SemanticParagraph;
 import org.verapdf.wcag.algorithms.entities.content.TextChunk;
+import org.verapdf.wcag.algorithms.entities.geometry.BoundingBox;
+import org.verapdf.wcag.algorithms.semanticalgorithms.utils.listLabelsDetection.NumberingStyleNames;
 import org.verapdf.wcag.algorithms.entities.content.TextLine;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -313,6 +317,56 @@ public class MarkdownGeneratorTest {
         MarkdownGenerator.getTextFromLineForMarkdown(line, sb);
 
         assertEquals("Hello ~~world~~", sb.toString());
+    }
+
+    private TextLine line(String value, String face, double y) {
+        return new TextLine(new TextChunk(new BoundingBox(0, 10, y, 120, y + 10),
+                value, face, 10, 400, 0, y, new double[]{0}, null, 0));
+    }
+
+    @Test
+    void distinguishesProseFromAlphabeticMarkers() {
+        assertTrue(MarkdownGenerator.isProseLabel(NumberingStyleNames.ENGLISH_LETTERS, "as it turns out", 3));
+        assertFalse(MarkdownGenerator.isProseLabel(NumberingStyleNames.ENGLISH_LETTERS, "a. Item", 2));
+        assertFalse(MarkdownGenerator.isProseLabel(NumberingStyleNames.UNORDERED, "as it turns out", 3));
+    }
+
+    @Test
+    void expandsLatinLigaturesWithoutChangingOtherSymbols() {
+        StringBuilder out = new StringBuilder();
+        MarkdownGenerator.getTextFromLineForMarkdown(line("ﬁeld ﬂow oﬃce™", "Body", 50), out);
+        assertEquals("field flow office™", out.toString());
+    }
+
+    @Test
+    void keepsPageNumberWithDoiOnlyWhenRequested() throws java.io.IOException {
+        SemanticParagraph footer = new SemanticParagraph();
+        footer.add(line("DOI: 10.1234/abc-1 9", "Body", 10));
+        for (boolean include : new boolean[]{true, false}) {
+            Config config = new Config();
+            config.setIncludeHeaderFooter(include);
+            java.io.StringWriter out = new java.io.StringWriter();
+            new MarkdownGenerator(out, config).writeParagraph(footer);
+            assertEquals("DOI: 10.1234/abc-1" + (include ? " 9" : ""), out.toString());
+        }
+    }
+
+    @Test
+    void keepsStackedHeadingsAndAdjacentNumberedNotesSeparate() throws java.io.IOException {
+        SemanticHeading heading = new SemanticHeading();
+        heading.setHeadingLevel(3);
+        heading.add(line("First", "Display", 110));
+        heading.add(line("Second", "Italic", 80));
+        java.io.StringWriter out = new java.io.StringWriter();
+        MarkdownGenerator generator = new MarkdownGenerator(out, new Config());
+        generator.writeHeading(heading);
+        assertEquals("### First\n\n#### Second", out.toString());
+        SemanticParagraph notes = new SemanticParagraph();
+        notes.add(line("9 Author.", "Body", 20));
+        notes.add(line("10 Editor.", "Body", 10));
+        out.getBuffer().setLength(0);
+        generator.writeParagraph(notes);
+        assertEquals("9 Author.\n\n10 Editor.", out.toString());
     }
 
     // ----- table cell separators -----

@@ -32,6 +32,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 public class TextLineProcessor {
@@ -87,13 +88,53 @@ public class TextLineProcessor {
             IObject content = newContents.get(i);
             if (content instanceof TextLine) {
                 TextLine textLine = (TextLine) content;
-                textLine.getTextChunks().sort(TEXT_CHUNK_COMPARATOR);
+                TextChunk first = textLine.getFirstTextChunk();
+                if (first.isBottomUpVerticalText()) {
+                    textLine.getTextChunks().sort(Comparator.comparingDouble(TextChunk::getBottomY));
+                } else if (first.isUpBottomVerticalText()) {
+                    textLine.getTextChunks().sort(Comparator.comparingDouble(TextChunk::getTopY).reversed());
+                } else {
+                    textLine.getTextChunks().sort(TEXT_CHUNK_COMPARATOR);
+                }
                 double threshold = textLine.getFontSize() * StaticContainers.getTextLineSpaceRatio();
                 newContents.set(i, getTextLineWithSpaces(textLine, threshold, chunksAfterWhitespace));
             }
         }
         linkTextLinesWithConnectedLineArtBullet(newContents);
         return newContents;
+    }
+
+    // Some symbol subsets map their square bullet to a lower-case j.
+    // Require a separate, smaller, wide glyph and another aligned example.
+    static void restoreSymbolBullets(List<IObject> contents) {
+        List<TextChunk> candidates = new ArrayList<>();
+        for (IObject item : contents) {
+            if (!(item instanceof TextLine)) {
+                continue;
+            }
+            TextLine line = (TextLine) item;
+            List<TextChunk> chunks = line.getTextChunks();
+            if (chunks.size() < 3 || !"j".equals(chunks.get(0).getValue()) || !chunks.get(1).isWhiteSpaceChunk()) {
+                continue;
+            }
+            TextChunk marker = chunks.get(0);
+            TextChunk body = chunks.get(2);
+            if (marker.getFontSize() < body.getFontSize() * 0.85 && marker.getWidth() > marker.getFontSize() * 0.6
+                    && !Objects.equals(marker.getFontName(), body.getFontName())) {
+                candidates.add(marker);
+            }
+        }
+        candidates.sort(Comparator.comparing(TextChunk::getFontName, Comparator.nullsLast(String::compareTo))
+                .thenComparingDouble(TextChunk::getLeftX));
+        for (int i = 1; i < candidates.size(); i++) {
+            TextChunk first = candidates.get(i - 1);
+            TextChunk second = candidates.get(i);
+            if (Math.abs(first.getLeftX() - second.getLeftX()) < 1
+                    && Objects.equals(first.getFontName(), second.getFontName())) {
+                first.setValue("•");
+                second.setValue("•");
+            }
+        }
     }
 
     /** Share of a line's gaps that must match the tracking gap to call it letter-spaced. */

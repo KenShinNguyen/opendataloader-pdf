@@ -111,6 +111,12 @@ public class HeadingProcessor {
             SemanticTextNode prevNode = index != 0 && !isBelowTable(textNode, afterTable.get(index))
                 ? textNodes.get(index - 1) : null;
             SemanticTextNode nextNode = index + 1 < textNodesCount ? textNodes.get(index + 1) : null;
+            // A table can dominate the page's font statistics. A long paragraph
+            // below it is then scored as display text simply for being larger.
+            if (isBelowTable(textNode, afterTable.get(index)) && textNode.getLinesNumber() >= 4
+                    && textNode.getValue().trim().endsWith(".")) {
+                continue;
+            }
             double probability = NodeUtils.headingProbability(textNode, prevNode, nextNode, textNode);
 
             probability += textNodeStatistics.fontSizeRarityBoost(textNode);
@@ -512,6 +518,9 @@ public class HeadingProcessor {
                 continue;
             }
             TextStyle textStyle = TextStyle.getTextStyle(heading);
+            // TextStyle compares max sizes exactly. PDF transforms can
+            // produce 11.9995 and 12.0002 for the same nominal 12 pt font.
+            textStyle.setMaxFontSize(Math.round(textStyle.getMaxFontSize() * 10) / 10.0);
             map.computeIfAbsent(textStyle, k -> new HashSet<>()).add(heading);
         }
         int level = 1;
