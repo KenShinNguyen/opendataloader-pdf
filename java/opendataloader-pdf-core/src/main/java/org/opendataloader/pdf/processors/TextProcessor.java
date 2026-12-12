@@ -274,6 +274,153 @@ public class TextProcessor {
         return text.substring(fromIndex, end);
     }
 
+    /**
+     * Expands the Latin presentation-form ligatures (U+FB00 "ff" to U+FB06 "st") that a
+     * font's {@code /ToUnicode} maps a ligature glyph to. They render correctly, but no
+     * search, index or translation tool matches "deﬁnition" against "definition", and a
+     * book can carry hundreds of them. Each ligature's advance width is split evenly over
+     * the letters it expands to, so character positions stay consistent with the text.
+     */
+    public static void expandLigatureCharacters(List<List<IObject>> contents) {
+        for (List<IObject> pageContents : contents) {
+            if (pageContents == null) {
+                continue;
+            }
+            for (IObject object : pageContents) {
+                if (object instanceof TextChunk) {
+                    expandLigatureCharacters((TextChunk) object);
+                }
+            }
+        }
+    }
+
+    static void expandLigatureCharacters(TextChunk chunk) {
+        String value = chunk.getValue();
+        if (value == null || !containsLigatureCharacter(value)) {
+            return;
+        }
+        List<Double> symbolEnds = chunk.getSymbolEnds();
+        boolean keepEnds = symbolEnds != null && symbolEnds.size() == value.length() + 1;
+        StringBuilder text = new StringBuilder(value.length() + 8);
+        List<Double> ends = keepEnds ? new ArrayList<>(symbolEnds.size() + 8) : null;
+        if (keepEnds) {
+            ends.add(symbolEnds.get(0));
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char character = value.charAt(i);
+            String expansion = ligatureExpansion(character);
+            if (expansion == null) {
+                text.append(character);
+                if (keepEnds) {
+                    ends.add(symbolEnds.get(i + 1));
+                }
+                continue;
+            }
+            text.append(expansion);
+            if (keepEnds) {
+                double start = symbolEnds.get(i);
+                double step = (symbolEnds.get(i + 1) - start) / expansion.length();
+                for (int k = 1; k <= expansion.length(); k++) {
+                    ends.add(start + step * k);
+                }
+            }
+        }
+        chunk.setValue(text.toString());
+        if (keepEnds) {
+            chunk.setSymbolEnds(ends);
+        }
+    }
+
+    private static boolean containsLigatureCharacter(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (ligatureExpansion(value.charAt(i)) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String ligatureExpansion(char character) {
+        switch (character) {
+            case '\uFB00': return "ff";
+            case '\uFB01': return "fi";
+            case '\uFB02': return "fl";
+            case '\uFB03': return "ffi";
+            case '\uFB04': return "ffl";
+            case '\uFB05': return "st";
+            case '\uFB06': return "st";
+            default: return null;
+        }
+    }
+
+    /** Most distinct characters a font may draw and still be read as a bullet-only font. */
+    private static final int MAX_BULLET_FONT_DISTINCT_GLYPHS = 3;
+    /** Fewest single-glyph chunks before a font is trusted to be a bullet font. */
+    private static final int MIN_BULLET_FONT_OCCURRENCES = 2;
+    private static final String BULLET = "\u2022";
+
+    /**
+     * Replaces bullets drawn from a symbol font whose {@code /ToUnicode} maps the bullet
+     * glyph to an ordinary ASCII letter - Wingdings-style subsets do this, and the book this
+     * was found in printed every bullet as "j" ("j Executives j Policy makers ..."), which no
+     * list detection can recognise. A font qualifies only if, across the whole document, it
+     * draws nothing but single, separate glyphs from a set of at most {@value
+     * #MAX_BULLET_FONT_DISTINCT_GLYPHS} ASCII letters: a text font always draws words.
+     */
+    public static void replaceSymbolFontBullets(List<List<IObject>> contents) {
+        Map<String, Set<String>> glyphsByFont = new HashMap<>();
+        Map<String, Integer> singleGlyphChunksByFont = new HashMap<>();
+        Set<String> textFonts = new HashSet<>();
+        for (List<IObject> pageContents : contents) {
+            if (pageContents == null) {
+                continue;
+            }
+            for (IObject object : pageContents) {
+                if (!(object instanceof TextChunk)) {
+                    continue;
+                }
+                TextChunk chunk = (TextChunk) object;
+                String font = chunk.getFontName();
+                String value = chunk.getValue() == null ? "" : chunk.getValue().trim();
+                if (font == null || value.isEmpty()) {
+                    continue;
+                }
+                if (value.length() == 1 && value.charAt(0) < 128 && Character.isLetter(value.charAt(0))) {
+                    glyphsByFont.computeIfAbsent(font, key -> new HashSet<>()).add(value);
+                    singleGlyphChunksByFont.merge(font, 1, Integer::sum);
+                } else {
+                    textFonts.add(font);
+                }
+            }
+        }
+        Set<String> bulletFonts = new HashSet<>();
+        for (Map.Entry<String, Set<String>> entry : glyphsByFont.entrySet()) {
+            if (!textFonts.contains(entry.getKey())
+                    && entry.getValue().size() <= MAX_BULLET_FONT_DISTINCT_GLYPHS
+                    && singleGlyphChunksByFont.get(entry.getKey()) >= MIN_BULLET_FONT_OCCURRENCES) {
+                bulletFonts.add(entry.getKey());
+            }
+        }
+        if (bulletFonts.isEmpty()) {
+            return;
+        }
+        for (List<IObject> pageContents : contents) {
+            if (pageContents == null) {
+                continue;
+            }
+            for (IObject object : pageContents) {
+                if (object instanceof TextChunk && bulletFonts.contains(((TextChunk) object).getFontName())) {
+                    TextChunk chunk = (TextChunk) object;
+                    String value = chunk.getValue();
+                    String trimmed = value.trim();
+                    if (trimmed.length() == 1) {
+                        chunk.setValue(value.replace(trimmed, BULLET));
+                    }
+                }
+            }
+        }
+    }
+
     public static double measureReplacementCharRatio(List<IObject> contents) {
         char replacementChar = ChunkParser.REPLACEMENT_CHARACTER_STRING.charAt(0);
         int totalChars = 0;

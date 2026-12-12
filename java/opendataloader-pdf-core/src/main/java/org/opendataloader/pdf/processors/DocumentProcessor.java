@@ -352,6 +352,8 @@ public class DocumentProcessor {
             // Unmapped ligature glyphs: resolved once for the whole document, so evidence
             // from every page about which ligature a glyph is reaches every other page.
             TextProcessor.replaceUndefinedCharactersInDocument(contents, config.getReplaceInvalidChars());
+            TextProcessor.replaceSymbolFontBullets(contents);
+            TextProcessor.expandLigatureCharacters(contents);
 
             // Hidden text detection: sequential post-processing (requires ContrastRatioConsumer
             // which renders PDF pages — not safe to parallelize due to per-thread PDF file I/O)
