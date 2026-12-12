@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
+from pathlib import Path
 
 # Force stdout/stderr to UTF-8 so this script does not crash when JAR output
 # contains characters outside the system locale (e.g. cp949 on Korean Windows).
@@ -70,7 +72,7 @@ STACK_TRACE_LEAK_MARKERS = (
 # Option coverage registries
 # ---------------------------------------------------------------------------
 COVERED_OPTIONS = {
-    "--format", "--output-dir", "--quiet", "--to-stdout",
+    "--format", "--output-dir", "--quiet", "--to-stdout", "--zip-output",
     "--password", "--keep-line-breaks", "--replace-invalid-chars",
     "--pages", "--include-header-footer", "--detect-strikethrough",
     "--sanitize", "--content-safety-off", "--use-struct-tree",
@@ -986,6 +988,30 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
         result = smoke("--output-dir", [PDF_BASIC, "--output-dir", tmpdir], tmpdir)
         record("--output-dir", result)
+
+    # --zip-output must keep the loose files and bundle the Markdown and its images.
+    with tempfile.TemporaryDirectory() as tmpdir:
+        result = run_cli([
+            PDF_IMAGES, "--format", "markdown", "--image-output", "external",
+            "--zip-output", "--output-dir", tmpdir,
+        ])
+        root = Path(tmpdir)
+        stem = Path(PDF_IMAGES).stem
+        images = _find_image_files(tmpdir)
+        expected = [root / f"{stem}.md", *map(Path, images)]
+        ok = result.returncode == 0 and bool(images)
+        if ok:
+            try:
+                with zipfile.ZipFile(root / f"{stem}.zip") as archive:
+                    ok = all(
+                        path.stat().st_size > 0
+                        and archive.read(path.relative_to(root).as_posix()) == path.read_bytes()
+                        for path in expected
+                    )
+            except (OSError, KeyError, zipfile.BadZipFile) as exc:
+                print(f"       [zip-output] {exc}")
+                ok = False
+        record("--zip-output (Markdown and external images)", ok)
 
     # ------------------------------------------------------------------
     # --quiet
