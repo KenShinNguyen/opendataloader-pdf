@@ -129,6 +129,7 @@ public class MarkdownGenerator implements Closeable {
                     }
                 }
             }
+            bodyFontSize = computeBodyFontSize(flat);
             Set<IObject> consumed = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             int flatIndex = 0;
             for (int pageNumber = 0; pageNumber < StaticContainers.getDocument().getNumberOfPages(); pageNumber++) {
@@ -158,6 +159,108 @@ public class MarkdownGenerator implements Closeable {
         } catch (Exception e) {
             LOGGER.log(Level.WARNING, "Unable to create markdown output: " + e.getMessage());
         }
+    }
+
+    private int footnoteReferenceSection = 1;
+    private int lastFootnoteReference = 0;
+    private int footnoteDefinitionSection = 1;
+    private int lastFootnoteDefinition = 0;
+    private double bodyFontSize = 0;
+    private static final Pattern FOOTNOTE_PLACEHOLDER = Pattern.compile("\u0001(\\d{1,3})\u0002");
+    private static final Pattern NOTE_PARAGRAPH = Pattern.compile("^(\\d{1,3})\\.?\\s+(?=\\S)");
+    private static final double MAX_FOOTNOTE_TEXT_SIZE_RATIO = 0.92;
+
+    /**
+     * Note numbers restart in every chapter, and a Markdown footnote label must be unique
+     * in the file, so the n-th run of notes is labelled "n-k" from the second run on; a run
+     * ends when a number does not exceed the one before it. References and definitions are
+     * counted separately and restart together, chapter by chapter.
+     */
+    private String resolveFootnoteMarkers(String text) {
+        if (text.indexOf(FOOTNOTE_MARKER_START) < 0) {
+            return text;
+        }
+        Matcher matcher = FOOTNOTE_PLACEHOLDER.matcher(text);
+        StringBuilder result = new StringBuilder(text.length() + 8);
+        int copied = 0;
+        while (matcher.find()) {
+            int number = Integer.parseInt(matcher.group(1));
+            if (number <= lastFootnoteReference) {
+                footnoteReferenceSection++;
+            }
+            lastFootnoteReference = number;
+            result.append(text, copied, matcher.start())
+                    .append("[^").append(footnoteLabel(footnoteReferenceSection, number)).append(']');
+            copied = matcher.end();
+        }
+        result.append(text, copied, text.length());
+        return result.toString().replace(String.valueOf(FOOTNOTE_MARKER_START), "")
+                .replace(String.valueOf(FOOTNOTE_MARKER_END), "");
+    }
+
+    private static String footnoteLabel(int section, int number) {
+        return section == 1 ? String.valueOf(number) : section + "-" + number;
+    }
+
+    private String footnoteDefinitionLabel(int number) {
+        if (number <= lastFootnoteDefinition) {
+            footnoteDefinitionSection++;
+        }
+        lastFootnoteDefinition = number;
+        return footnoteLabel(footnoteDefinitionSection, number);
+    }
+
+    /** Body font size: the paragraph size covering the most characters. */
+    private static double computeBodyFontSize(List<IObject> flat) {
+        java.util.Map<Double, Integer> sizes = new java.util.HashMap<>();
+        for (IObject object : flat) {
+            if (isPlainParagraph(object)) {
+                SemanticTextNode node = (SemanticTextNode) object;
+                String value = node.getValue();
+                sizes.merge(Math.round(node.getFontSize() * 2) / 2.0, value == null ? 0 : value.length(), Integer::sum);
+            }
+        }
+        return sizes.entrySet().stream().max(java.util.Map.Entry.comparingByValue())
+                .map(java.util.Map.Entry::getKey).orElse(0.0);
+    }
+
+    private boolean isFootnoteSized(double fontSize) {
+        return bodyFontSize > 0 && fontSize > 0 && fontSize < bodyFontSize * MAX_FOOTNOTE_TEXT_SIZE_RATIO;
+    }
+
+    /** A block of notes at the foot of a page: every item numbered and set below body size. */
+    private boolean isFootnoteList(PDFList list) {
+        if (isInsideTable() || list.getNumberOfListItems() == 0) {
+            return false;
+        }
+        for (ListItem item : list.getListItems()) {
+            if (item.getLinesNumber() == 0 || !isFootnoteSized(item.getLines().get(0).getFontSize())
+                    || !NOTE_PARAGRAPH.matcher(item.getLines().get(0).getValue().trim()).find()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void writeFootnoteList(PDFList list) throws IOException {
+        for (ListItem item : list.getListItems()) {
+            writeFootnoteDefinition(GeneratorUtils.getTextFromLines(item.getLines(), OutputType.MD));
+        }
+    }
+
+    /** Writes "[^label]: text" for a note whose text still starts with its number. */
+    private boolean writeFootnoteDefinition(String noteText) throws IOException {
+        String trimmed = noteText.trim();
+        Matcher number = NOTE_PARAGRAPH.matcher(trimmed);
+        if (!number.find()) {
+            return false;
+        }
+        String label = footnoteDefinitionLabel(Integer.parseInt(number.group(1)));
+        String body = trimmed.substring(number.end()).replace(MarkdownSyntax.LINE_BREAK, MarkdownSyntax.SPACE);
+        markdownWriter.write("[^" + label + "]: ");
+        markdownWriter.write(getCorrectMarkdownString(body));
+        writeLineBreak();
+        return true;
     }
 
     /** Elements that may sit between the two halves of a paragraph cut by a page or figure. */
@@ -479,6 +582,10 @@ public class MarkdownGenerator implements Closeable {
     }
 
     protected void writeList(PDFList list) throws IOException {
+        if (isFootnoteList(list)) {
+            writeFootnoteList(list);
+            return;
+        }
         String parentIndent = listIndent;
         for (ListItem item : list.getListItems()) {
             String itemText = GeneratorUtils.getTextFromLines(item.getLines(), OutputType.MD);
@@ -795,6 +902,12 @@ public class MarkdownGenerator implements Closeable {
     }
 
     protected void writeParagraph(SemanticParagraph textNode) throws IOException {
+        if (!isInsideTable() && isFootnoteSized(textNode.getFontSize())) {
+            String value = GeneratorUtils.getTextFromTextNode(textNode, OutputType.MD);
+            if (NOTE_PARAGRAPH.matcher(value.trim()).find() && writeFootnoteDefinition(value)) {
+                return;
+            }
+        }
         writeSemanticTextNode(textNode);
     }
 
@@ -877,11 +990,13 @@ public class MarkdownGenerator implements Closeable {
             return "";
         }
         String sanitized = value.replace("\u0000", "");
-        return TAG_OPENING.matcher(sanitized).replaceAll(Matcher.quoteReplacement("\\<"));
+        sanitized = TAG_OPENING.matcher(sanitized).replaceAll(Matcher.quoteReplacement("\\<"));
+        return resolveFootnoteMarkers(sanitized);
     }
 
     public static void getTextFromLineForMarkdown(TextLine line, StringBuilder stringBuilder) {
         boolean first = true;
+        TextChunk previous = null;
         for (TextChunk chunk : line.getTextChunks()) {
             String value = chunk.getValue();
             // Matches the space the semantic layer inserts between chunks on a line that
@@ -891,6 +1006,14 @@ public class MarkdownGenerator implements Closeable {
             if (!first && GeneratorUtils.needsChunkSeparator(stringBuilder, value)) {
                 stringBuilder.append(' ');
             }
+            if (!first && isFootnoteMarker(chunk, previous)) {
+                while (stringBuilder.length() > 0 && stringBuilder.charAt(stringBuilder.length() - 1) == ' ') {
+                    stringBuilder.setLength(stringBuilder.length() - 1);
+                }
+                stringBuilder.append(FOOTNOTE_MARKER_START).append(value.trim()).append(FOOTNOTE_MARKER_END);
+                previous = chunk;
+                continue;
+            }
             if (chunk.getIsStrikethroughText()) {
                 stringBuilder.append(strikethroughTextMD);
             }
@@ -899,7 +1022,42 @@ public class MarkdownGenerator implements Closeable {
                 stringBuilder.append(strikethroughTextMD);
             }
             first = false;
+            if (value != null && !value.isBlank()) {
+                previous = chunk;
+            }
         }
+    }
+
+    static final char FOOTNOTE_MARKER_START = '\u0001';
+    static final char FOOTNOTE_MARKER_END = '\u0002';
+    private static final Pattern FOOTNOTE_MARKER_VALUE = Pattern.compile("\\s*\\d{1,3}\\s*");
+    /** A note reference is set clearly smaller than the text it follows ... */
+    private static final double MAX_FOOTNOTE_MARKER_SIZE_RATIO = 0.8;
+    /** ... and raised: its baseline sits at least this share of the text size higher. */
+    private static final double MIN_FOOTNOTE_MARKER_RISE = 0.15;
+
+    /**
+     * A superscript note reference ("...in peace or war."<sup>1</sup>): one to three digits,
+     * smaller than the text right before it and on a raised baseline. Rendered as a
+     * Markdown footnote reference instead of a bare number spaced off from the text
+     * ("war.” 1").
+     */
+    static boolean isFootnoteMarker(TextChunk chunk, TextChunk previous) {
+        if (previous == null || chunk.getValue() == null
+                || !FOOTNOTE_MARKER_VALUE.matcher(chunk.getValue()).matches()) {
+            return false;
+        }
+        String before = previous.getValue() == null ? "" : previous.getValue().stripTrailing();
+        if (before.isEmpty()) {
+            return false;
+        }
+        char last = before.charAt(before.length() - 1);
+        if (!(Character.isLetter(last) || ".,;:)”’\"'?!".indexOf(last) >= 0)) {
+            return false;
+        }
+        double size = previous.getFontSize();
+        return size > 0 && chunk.getFontSize() <= size * MAX_FOOTNOTE_MARKER_SIZE_RATIO
+                && chunk.getBaseLine() - previous.getBaseLine() >= size * MIN_FOOTNOTE_MARKER_RISE;
     }
 
     @Override

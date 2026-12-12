@@ -270,6 +270,23 @@ public class GeneratorUtils {
      * an apostrophe is the boundary suppressed; anything else falls through to the
      * ordinary whitespace rule, the same as any other letter would.
      */
+    /**
+     * A chunk that is just closing punctuation, or that starts with it and then a space
+     * (the "." or "," after an italic title, which the font change puts in a chunk of its
+     * own), belongs flush against the word before it: "Life." not "Life .".
+     */
+    private static boolean startsWithClosingPunctuation(String value) {
+        char first = value.charAt(0);
+        if (".,;:!?)]”".indexOf(first) < 0) {
+            return false;
+        }
+        if (first == '.' && value.startsWith(". .")) {
+            return false;
+        }
+        return value.length() == 1 || Character.isWhitespace(value.charAt(1))
+                || ".,;:!?)]”".indexOf(value.charAt(1)) >= 0;
+    }
+
     public static boolean needsChunkSeparator(StringBuilder stringBuilder, String nextValue) {
         if (stringBuilder.length() == 0 || nextValue.isEmpty()) {
             return false;
@@ -283,6 +300,9 @@ public class GeneratorUtils {
         }
         char next = nextValue.charAt(0);
         if (next == APOSTROPHE || next == RIGHT_SINGLE_QUOTATION_MARK || next == EM_DASH) {
+            return false;
+        }
+        if (startsWithClosingPunctuation(nextValue) && !Character.isWhitespace(last)) {
             return false;
         }
         return !Character.isWhitespace(last) && !Character.isWhitespace(next);
