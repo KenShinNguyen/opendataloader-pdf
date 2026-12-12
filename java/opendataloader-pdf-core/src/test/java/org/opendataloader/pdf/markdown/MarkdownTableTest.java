@@ -352,6 +352,81 @@ public class MarkdownTableTest {
             "The span attribute should survive on the raw tag. Got: " + markdown);
     }
 
+    private TableBorder grid(double angle) {
+        TableBorderRow[] rows = new TableBorderRow[2];
+        for (int r = 0; r < rows.length; r++) {
+            rows[r] = new TableBorderRow(r, 3, null);
+            for (int c = 0; c < 3; c++) {
+                TableBorderCell cell = new TableBorderCell(r, c, 1, 1, null);
+                cell.setBoundingBox(new BoundingBox(0, c * 50, 0, c * 50 + 50, 10));
+                addTextContent(cell, r + "-" + c);
+                ((SemanticParagraph) cell.getContents().get(0)).getFirstLine().getFirstTextChunk().setSlantDegree(angle);
+                rows[r].getCells()[c] = cell;
+            }
+        }
+        return new TableBorder(null, rows, 2, 3);
+    }
+
+    @Test
+    void readsBottomUpGridInLogicalOrder() throws IOException {
+        assertEquals("|1-0|0-0|\n|---|---|\n|1-1|0-1|\n|1-2|0-2|", generateMarkdownTable(grid(90)));
+    }
+
+    @Test
+    void mixedDirectionsDoNotTransposeTheGrid() {
+        TableBorder table = grid(90);
+        ((SemanticParagraph) table.getCell(1, 2).getContents().get(0)).getFirstLine().getFirstTextChunk().setSlantDegree(0);
+        assertEquals(0, MarkdownTableLayout.rotation(table));
+    }
+
+    private SemanticParagraph label(String value) {
+        SemanticParagraph result = new SemanticParagraph();
+        result.add(new TextLine(new TextChunk(value)));
+        return result;
+    }
+
+    @Test
+    void continuationRequiresMatchingLabelsAndWidthsAndRespectsPageSeparators() {
+        TableBorder a = grid(0);
+        TableBorder b = grid(0);
+        SemanticParagraph end = label("( Continued )");
+        SemanticParagraph start = label("TABLE 3.1 (Continued)");
+        List<List<org.verapdf.wcag.algorithms.entities.IObject>> pages = List.of(
+                List.of(label("TABLE 3.1 Costs"), a, end, label("1. A footnote.")), List.of(start, b));
+        MarkdownTableLayout merged = new MarkdownTableLayout();
+        merged.findContinuations(pages, false);
+        assertSame(b, merged.next(a));
+        assertTrue(merged.skip(b) && merged.skip(start) && merged.skip(end));
+        assertFalse(merged.skip(pages.get(0).get(3)));
+        MarkdownTableLayout separate = new MarkdownTableLayout();
+        separate.findContinuations(pages, true);
+        assertSame(a, separate.header(b));
+        assertFalse(separate.skip(b));
+        MarkdownTableLayout unrelated = new MarkdownTableLayout();
+        unrelated.findContinuations(List.of(pages.get(0), List.of(label("Table 3.2 (Continued)"), b)), false);
+        assertNull(unrelated.next(a));
+        b.getCell(0, 0).setBoundingBox(new BoundingBox(1, 0, 0, 33, 10));
+        assertFalse(MarkdownTableLayout.compatible(a, b));
+    }
+
+    @Test
+    void rendersGroupLabelAboveTheRealColumnNames() throws IOException {
+        TableBorderRow[] rows = new TableBorderRow[3];
+        for (int r = 0; r < rows.length; r++) {
+            rows[r] = new TableBorderRow(r, 3, null);
+            for (int c = 0; c < 3; c++) {
+                TableBorderCell cell = new TableBorderCell(r, c, 1, 1, null);
+                addTextContent(cell, r + "-" + c);
+                rows[r].getCells()[c] = cell;
+            }
+        }
+        TableBorderCell group = new TableBorderCell(0, 0, 1, 3, null);
+        addTextContent(group, "Group");
+        java.util.Arrays.fill(rows[0].getCells(), group);
+        TableBorder table = new TableBorder(null, rows, 3, 3);
+        assertEquals("Group\n\n|1-0|1-1|1-2|\n|---|---|---|\n|2-0|2-1|2-2|", generateMarkdownTable(table));
+    }
+
     private String generateHtmlMarkdownTable(TableBorder table) throws IOException {
         File dummyPdf = tempDir.resolve("html-table.pdf").toFile();
         Files.createFile(dummyPdf.toPath());

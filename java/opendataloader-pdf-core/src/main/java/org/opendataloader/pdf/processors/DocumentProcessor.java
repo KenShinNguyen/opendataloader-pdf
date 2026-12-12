@@ -349,8 +349,9 @@ public class DocumentProcessor {
                 })
             ).get();
 
-            // Unmapped ligature glyphs: resolved once for the whole document, so evidence
-            // from every page about which ligature a glyph is reaches every other page.
+            // Recover split words and names first. Then pool the remaining glyphs
+            // across selected pages before replacing anything with a fallback.
+            LigatureEvidence.recover(contents);
             TextProcessor.replaceUndefinedCharactersInDocument(contents, config.getReplaceInvalidChars());
             TextProcessor.replaceSymbolFontBullets(contents);
             TextProcessor.expandLigatureCharacters(contents);
@@ -405,6 +406,7 @@ public class DocumentProcessor {
                         pageContents = SpecialTableProcessor.detectSpecialTables(pageContents);
                     }
                     pageContents = TextLineProcessor.processTextLines(pageContents);
+                    TextLineProcessor.restoreSymbolBullets(pageContents);
                     contents.set(pageNumber, pageContents);
                 })
             ).get();
@@ -477,6 +479,10 @@ public class DocumentProcessor {
             // Sequential ID assignment (must be in page order, before CaptionProcessor)
             for (int pageNumber = 0; pageNumber < totalPages; pageNumber++) {
                 if (shouldProcessPage(pageNumber, pagesToProcess)) {
+                    // Tagged output needs each original XObject's stream identity.
+                    if (!config.isGenerateTaggedPDF()) {
+                        CaptionProcessor.mergeFigureTiles(contents.get(pageNumber));
+                    }
                     setIDs(contents.get(pageNumber));
                 }
             }

@@ -34,6 +34,7 @@ import org.verapdf.wcag.algorithms.semanticalgorithms.utils.NodeUtils;
 import org.verapdf.wcag.algorithms.semanticalgorithms.utils.listLabelsDetection.*;
 
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -129,6 +130,13 @@ public class HeaderFooterProcessor {
             List<IObject> pageContents = sortedContents.get(pageNumber);
             List<IObject> headerContents = filterHeaderOrFooterContents(isHeaderDetection ? pageContents.subList(0, currentIndex) :
                     pageContents.subList(pageContents.size() - currentIndex, pageContents.size()), pageNumber, isHeaderDetection);
+            if (!isHeaderDetection && !headerContents.isEmpty()) {
+                // A short numbered reference can look like a running page number.
+                // A hanging continuation can also repeat verbatim on another page.
+                int start = pageContents.size() - currentIndex;
+                IObject previous = start > 0 ? pageContents.get(start - 1) : null;
+                headerContents.removeIf(item -> isReferenceLine(item, previous, bodyFontSize));
+            }
             if (headerContents.isEmpty()) {
                 headersOrFooters.add(null);
                 continue;
@@ -139,6 +147,31 @@ public class HeaderFooterProcessor {
             headersOrFooters.add(semanticHeaderOrFooter);
         }
         return headersOrFooters;
+    }
+
+    private static final Pattern REFERENCE =
+            Pattern.compile("^\\s*\\d{1,3}[.)]?\\s+\\p{L}.*[.]\\s*$");
+
+    static boolean isReferenceLine(IObject candidate, IObject previous, double bodySize) {
+        if (!(candidate instanceof TextLine)) {
+            return false;
+        }
+        TextLine line = (TextLine) candidate;
+        if (line.getFontSize() >= bodySize * 0.95) {
+            return false;
+        }
+        if (REFERENCE.matcher(line.getValue()).matches()) {
+            return true;
+        }
+        if (!(previous instanceof TextLine) || !line.getValue().trim().endsWith(".")) {
+            return false;
+        }
+        TextLine above = (TextLine) previous;
+        double indent = line.getLeftX() - above.getLeftX();
+        return indent > 0 && indent <= 3 * line.getFontSize()
+                && Math.abs(above.getBottomY() - line.getTopY()) < line.getFontSize() * 0.5
+                && Math.abs(above.getFontSize() - line.getFontSize()) < 0.1
+                && above.getValue().matches("\\s*\\d{1,3}[.)]?\\s+.+");
     }
 
     private static List<IObject> processHeaderOrFooterContent(List<IObject> contents) {

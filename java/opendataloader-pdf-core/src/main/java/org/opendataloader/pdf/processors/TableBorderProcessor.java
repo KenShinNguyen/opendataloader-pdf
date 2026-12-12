@@ -98,6 +98,11 @@ public class TableBorderProcessor {
                         // A rotated chunk's glyph positions run along y, so the x-based
                         // split below would cut bogus "before"/"after" fragments out of it.
                         TextChunk textChunk = (TextChunk) content;
+                        // The range helpers clip along X, but vertical glyph advances
+                        // are Y coordinates. A contained run has no outside fragments.
+                        if (textChunk.isVerticalText() && tableBorder.getBoundingBox().contains(textChunk.getBoundingBox())) {
+                            continue;
+                        }
                         TextChunk textChunkPart = getTextChunkPartBeforeTable(textChunk, tableBorder);
                         if (textChunkPart != null && !textChunkPart.isEmpty() && !textChunkPart.isWhiteSpaceChunk()) {
                             newContents.add(textChunkPart);

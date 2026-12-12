@@ -20,11 +20,13 @@ import org.verapdf.wcag.algorithms.entities.SemanticCaption;
 import org.verapdf.wcag.algorithms.entities.SemanticFigure;
 import org.verapdf.wcag.algorithms.entities.SemanticTextNode;
 import org.verapdf.wcag.algorithms.entities.content.ImageChunk;
+import org.verapdf.wcag.algorithms.entities.geometry.BoundingBox;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorder;
 import org.verapdf.wcag.algorithms.semanticalgorithms.utils.CaptionUtils;
 import org.verapdf.wcag.algorithms.semanticalgorithms.utils.NodeUtils;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Processor for detecting and linking captions to figures and tables.
@@ -37,6 +39,40 @@ public class CaptionProcessor {
     private static final double CAPTION_VERTICAL_OFFSET_RATIO = 1;
     private static final double CAPTION_HORIZONTAL_OFFSET_RATIO = 1;
     private static final double SUBTLE_IMAGE_RATIO_THRESHOLD = 0.01;
+
+    private static final Pattern FIGURE_LABEL = Pattern.compile("(?iu)^fig(?:ure)?[.]?\\s+\\d");
+
+    // Some producers paint a figure as contiguous horizontal strips. A fresh
+    // ImageChunk has no single XObject key, so ImagesUtils renders the union.
+    static void mergeFigureTiles(List<IObject> contents) {
+        for (int start = 0; start < contents.size(); start++) {
+            if (contents.get(start) == null || contents.get(start).getClass() != ImageChunk.class) {
+                continue;
+            }
+            BoundingBox box = new BoundingBox(contents.get(start).getBoundingBox());
+            int end = start + 1;
+            while (end < contents.size() && contents.get(end) != null && contents.get(end).getClass() == ImageChunk.class) {
+                IObject next = contents.get(end);
+                if (Math.abs(box.getLeftX() - next.getLeftX()) > 0.25
+                        || Math.abs(box.getRightX() - next.getRightX()) > 0.25
+                        || Math.abs(box.getBottomY() - next.getTopY()) > 0.25) {
+                    break;
+                }
+                box.union(next.getBoundingBox());
+                end++;
+            }
+            if (end > start + 1 && end < contents.size() && contents.get(end) instanceof SemanticTextNode) {
+                SemanticTextNode caption = (SemanticTextNode) contents.get(end);
+                if (FIGURE_LABEL.matcher(caption.getValue().trim()).find()
+                        && Math.abs(box.getBottomY() - caption.getTopY()) < 3 * caption.getFontSize()) {
+                    contents.set(start, new ImageChunk(box));
+                    contents.subList(start + 1, end).clear();
+                    continue;
+                }
+            }
+            start = end - 1;
+        }
+    }
 
     /**
      * Processes content to identify and link captions to images and tables.

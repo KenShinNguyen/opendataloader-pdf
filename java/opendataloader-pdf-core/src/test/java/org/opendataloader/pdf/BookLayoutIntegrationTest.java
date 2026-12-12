@@ -57,10 +57,15 @@ class BookLayoutIntegrationTest {
     }
 
     private static String convert(String pdf, String folder) throws Exception {
+        return convert(pdf, folder, "");
+    }
+
+    private static String convert(String pdf, String folder, String pageSeparator) throws Exception {
         Path outputDir = tempDir.resolve(folder);
         Config config = new Config();
         config.setOutputFolder(outputDir.toString());
         config.setGenerateMarkdown(true);
+        config.setMarkdownPageSeparator(pageSeparator);
         config.setGenerateJSON(false);
         DocumentProcessor.processFile(pdf, config);
         try (var files = Files.list(outputDir)) {
@@ -134,6 +139,17 @@ class BookLayoutIntegrationTest {
         assertTrue(markdown.contains("|School|Design|Planning|Positioning|\n|---|---|---|---|\n"
             + "|Sources|Selznick|Ansoff|Porter|\n"), markdown);
         assertFalse(markdown.contains("ning\n"), "fragments of the rotated cells left outside the table");
+    }
+
+    @Test
+    void explicitPageSeparatorsKeepEachTablePartAndItsHeaderOnce() throws Exception {
+        String markdown = convert(new File("src/test/resources/continued-table.pdf").getAbsolutePath(),
+            "separate", "PAGE_BREAK");
+        int boundary = markdown.lastIndexOf("PAGE_BREAK");
+        assertTrue(markdown.indexOf("|Surf 3|") >= 0 && markdown.indexOf("|Surf 3|") < boundary, markdown);
+        assertTrue(markdown.indexOf("|Surf 4|") > boundary, markdown);
+        assertEquals(1, markdown.substring(0, boundary).split("\\|Domain\\|", -1).length - 1, markdown);
+        assertEquals(1, markdown.substring(boundary).split("\\|Domain\\|", -1).length - 1, markdown);
     }
 
     @Test
