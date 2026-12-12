@@ -15,7 +15,10 @@
  */
 package org.opendataloader.pdf.processors;
 
+import org.opendataloader.pdf.utils.TableOrientation;
+
 import org.verapdf.wcag.algorithms.entities.IObject;
+import org.verapdf.wcag.algorithms.entities.SemanticTextNode;
 import org.verapdf.wcag.algorithms.entities.content.LineArtChunk;
 import org.verapdf.wcag.algorithms.entities.content.LineChunk;
 import org.verapdf.wcag.algorithms.entities.content.TextChunk;
@@ -90,7 +93,10 @@ public class TableBorderProcessor {
                         processedTableBorders.add(tableBorder);
                         newContents.add(tableBorder);
                     }
-                    if (content instanceof TextChunk) {
+                    if (content instanceof TextChunk
+                            && !TableOrientation.hasVerticalAdvances((TextChunk) content)) {
+                        // A rotated chunk's glyph positions run along y, so the x-based
+                        // split below would cut bogus "before"/"after" fragments out of it.
                         TextChunk textChunk = (TextChunk) content;
                         TextChunk textChunkPart = getTextChunkPartBeforeTable(textChunk, tableBorder);
                         if (textChunkPart != null && !textChunkPart.isEmpty() && !textChunkPart.isWhiteSpaceChunk()) {
@@ -328,12 +334,29 @@ public class TableBorderProcessor {
                     previousTable = currentTable;
                 } else {
                     if (!HeaderFooterProcessor.isHeaderOrFooter(content) &&
-                            !(content instanceof LineChunk) && !(content instanceof LineArtChunk)) {
+                            !(content instanceof LineChunk) && !(content instanceof LineArtChunk)
+                            && !isContinuationCaption(content)) {
                         previousTable = null;
                     }
                 }
             }
         }
+    }
+
+    private static final java.util.regex.Pattern CONTINUATION_CAPTION =
+            java.util.regex.Pattern.compile("(?i)^.{0,40}\\(?\\s*continued\\s*\\)?\\s*$");
+
+    /**
+     * The "TABLE 9.1 (Continued)" line a book prints above the second half of a table that
+     * runs over a page break. It sits between the two halves, so without this the two
+     * were never recognised as one table.
+     */
+    public static boolean isContinuationCaption(IObject content) {
+        if (!(content instanceof SemanticTextNode)) {
+            return false;
+        }
+        String value = ((SemanticTextNode) content).getValue();
+        return value != null && CONTINUATION_CAPTION.matcher(value.trim()).matches();
     }
 
     private static void checkNeighborTables(TableBorder previousTable, TableBorder currentTable) {

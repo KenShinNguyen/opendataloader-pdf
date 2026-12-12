@@ -25,6 +25,7 @@ import org.opendataloader.pdf.utils.Base64ImageUtils;
 import org.opendataloader.pdf.utils.GeneratorUtils;
 import org.opendataloader.pdf.utils.ImagesUtils;
 import org.opendataloader.pdf.utils.OutputType;
+import org.opendataloader.pdf.utils.TableOrientation;
 import org.verapdf.wcag.algorithms.entities.*;
 import org.verapdf.wcag.algorithms.entities.content.*;
 import org.verapdf.wcag.algorithms.entities.lists.ListItem;
@@ -150,6 +151,10 @@ public class MarkdownGenerator implements Closeable {
                             continue;
                         }
                     }
+                    if (content instanceof TableBorder && ((TableBorder) content).getNextTable() != null
+                            && !((TableBorder) content).isTextBlock()) {
+                        markContinuationsConsumed(flat, index, consumed);
+                    }
                     this.write(content);
                     writeContentsSeparator();
                 }
@@ -261,6 +266,24 @@ public class MarkdownGenerator implements Closeable {
         markdownWriter.write(getCorrectMarkdownString(body));
         writeLineBreak();
         return true;
+    }
+
+    /**
+     * The later parts of a table that runs over page breaks are written with its first
+     * part (see {@link #writeTable}); here they and the "(Continued)" captions between
+     * them are taken out of the normal flow.
+     */
+    private void markContinuationsConsumed(List<IObject> flat, int index, Set<IObject> consumed) {
+        TableBorder next = ((TableBorder) flat.get(index)).getNextTable();
+        for (int i = index + 1; i < flat.size() && next != null; i++) {
+            IObject object = flat.get(i);
+            if (object == next) {
+                consumed.add(object);
+                next = next.getNextTable();
+            } else if (org.opendataloader.pdf.processors.TableBorderProcessor.isContinuationCaption(object)) {
+                consumed.add(object);
+            }
+        }
     }
 
     /** Elements that may sit between the two halves of a paragraph cut by a page or figure. */
@@ -846,12 +869,16 @@ public class MarkdownGenerator implements Closeable {
 
     protected void writeTable(TableBorder table) throws IOException {
         enterTable();
-        for (int rowNumber = 0; rowNumber < table.getNumberOfRows(); rowNumber++) {
-            TableBorderRow row = table.getRow(rowNumber);
+        int orientation = TableOrientation.of(table);
+        int rows = TableOrientation.readRows(orientation, table);
+        int columns = TableOrientation.readColumns(orientation, table);
+        for (int rowNumber = 0; rowNumber < rows; rowNumber++) {
             markdownWriter.write(MarkdownSyntax.TABLE_COLUMN_SEPARATOR);
-            for (int colNumber = 0; colNumber < table.getNumberOfColumns(); colNumber++) {
-                TableBorderCell cell = row.getCell(colNumber);
-                if (cell.getRowNumber() == rowNumber && cell.getColNumber() == colNumber) {
+            for (int colNumber = 0; colNumber < columns; colNumber++) {
+                int pageRow = TableOrientation.pageRow(orientation, table, rowNumber, colNumber);
+                int pageColumn = TableOrientation.pageColumn(orientation, table, rowNumber, colNumber);
+                TableBorderCell cell = table.getRow(pageRow).getCell(pageColumn);
+                if (cell.getRowNumber() == pageRow && cell.getColNumber() == pageColumn) {
                     List<IObject> cellContents = cell.getContents();
                     writeContents(cellContents, true);
                 } else {
@@ -863,14 +890,54 @@ public class MarkdownGenerator implements Closeable {
             //Due to markdown syntax we have to separate column headers
             if (rowNumber == 0) {
                 markdownWriter.write(MarkdownSyntax.TABLE_COLUMN_SEPARATOR);
-                for (int i = 0; i < table.getNumberOfColumns(); i++) {
+                for (int i = 0; i < columns; i++) {
                     markdownWriter.write(MarkdownSyntax.TABLE_HEADER_SEPARATOR);
                     markdownWriter.write(MarkdownSyntax.TABLE_COLUMN_SEPARATOR);
                 }
                 markdownWriter.write(MarkdownSyntax.LINE_BREAK);
             }
         }
+        if (orientation == TableOrientation.UPRIGHT && !table.isTextBlock()) {
+            String header = rowText(table, 0);
+            for (TableBorder next = table.getNextTable(); next != null; next = next.getNextTable()) {
+                for (int rowNumber = 0; rowNumber < next.getNumberOfRows(); rowNumber++) {
+                    if (rowNumber == 0 && rowText(next, 0).equals(header)) {
+                        continue;
+                    }
+                    writePageRow(next, rowNumber);
+                }
+            }
+        }
         leaveTable();
+    }
+
+    /** One row of a continuation part, written as a row of the table it continues. */
+    private void writePageRow(TableBorder table, int rowNumber) throws IOException {
+        TableBorderRow row = table.getRow(rowNumber);
+        markdownWriter.write(MarkdownSyntax.TABLE_COLUMN_SEPARATOR);
+        for (int colNumber = 0; colNumber < table.getNumberOfColumns(); colNumber++) {
+            TableBorderCell cell = row.getCell(colNumber);
+            if (cell.getRowNumber() == rowNumber && cell.getColNumber() == colNumber) {
+                writeContents(cell.getContents(), true);
+            } else {
+                writeSpace();
+            }
+            markdownWriter.write(MarkdownSyntax.TABLE_COLUMN_SEPARATOR);
+        }
+        markdownWriter.write(MarkdownSyntax.LINE_BREAK);
+    }
+
+    private static String rowText(TableBorder table, int rowNumber) {
+        StringBuilder text = new StringBuilder();
+        TableBorderRow row = table.getRow(rowNumber);
+        for (int colNumber = 0; colNumber < table.getNumberOfColumns(); colNumber++) {
+            for (IObject object : row.getCell(colNumber).getContents()) {
+                if (object instanceof SemanticTextNode) {
+                    text.append(((SemanticTextNode) object).getValue()).append('|');
+                }
+            }
+        }
+        return text.toString().replaceAll("\\s+", " ").trim();
     }
 
     protected void writeContents(List<IObject> contents, boolean isTable) throws IOException {
