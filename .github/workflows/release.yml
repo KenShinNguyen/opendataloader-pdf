@@ -126,6 +126,9 @@ jobs:
       - name: Build and test all packages
         run: ./scripts/build-all.sh ${{ env.VERSION }}
 
+      - name: Build and test MCP against the wheel from this checkout
+        run: bash scripts/test-mcp.sh
+
       # =================================================================
       # 3. VERIFY CLI OPTIONS (before deploy)
       # =================================================================
