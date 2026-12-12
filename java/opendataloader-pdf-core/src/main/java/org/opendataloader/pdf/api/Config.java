@@ -910,6 +910,21 @@ public class Config {
         this.includeHeaderFooter = includeHeaderFooter;
     }
 
+    private boolean zipOutput = false;
+
+    /**
+     * Whether each converted document's output files (Markdown, HTML, JSON, text and the
+     * extracted images folder) are also packed into one {@code <name>.zip} in the output
+     * folder.
+     */
+    public boolean isZipOutput() {
+        return zipOutput;
+    }
+
+    public void setZipOutput(boolean zipOutput) {
+        this.zipOutput = zipOutput;
+    }
+
     public boolean isDetectStrikethrough() {
         return detectStrikethrough;
     }

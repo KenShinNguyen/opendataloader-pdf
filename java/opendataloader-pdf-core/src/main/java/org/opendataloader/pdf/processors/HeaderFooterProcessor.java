@@ -248,7 +248,24 @@ public class HeaderFooterProcessor {
         return gap <= MAX_HEADER_FOOTER_GAP;
     }
 
+    /**
+     * Documents with at least this many pages only accept a header or footer that repeats
+     * on at least {@link #MIN_REPEATS_IN_LONG_DOCUMENT} pages. A match between just two
+     * pages of a long document is almost always body text that happens to repeat at the
+     * page edge - in practice book footnotes: "5 Merriam-Webster's Collegiate Dictionary."
+     * and "6 Merriam-Webster's Collegiate Dictionary." on consecutive pages look exactly
+     * like a running page number, and a footnote's wrapped last line ("Management.") can
+     * repeat verbatim two pages apart. A real running head or folio recurs on nearly every
+     * page, so it always forms a longer chain.
+     */
+    private static final int MIN_PAGES_FOR_REPEAT_CHECK = 6;
+    private static final int MIN_REPEATS_IN_LONG_DOCUMENT = 3;
+
     private static Set<Integer> getIndexesOfHeaderOrFootersContents(List<IObject> contents, double bodyFontSize) {
+        int[] parent = new int[contents.size()];
+        for (int i = 0; i < parent.length; i++) {
+            parent[i] = i;
+        }
         Set<Integer> result = new HashSet<>(contents.size());
         for (int pageNumber = 0; pageNumber < contents.size() - 1; pageNumber++) {
             IObject currentObject = contents.get(pageNumber);
@@ -257,6 +274,7 @@ public class HeaderFooterProcessor {
                 if (arePossibleHeadersOrFooters(currentObject, nextObject, 1, bodyFontSize)) {
                     result.add(pageNumber);
                     result.add(pageNumber + 1);
+                    union(parent, pageNumber, pageNumber + 1);
                 }
             }
         }
@@ -268,10 +286,42 @@ public class HeaderFooterProcessor {
                 if (arePossibleHeadersOrFooters(currentObject, nextObject, 2, bodyFontSize)) {
                     result.add(pageNumber);
                     result.add(pageNumber + 2);
+                    union(parent, pageNumber, pageNumber + 2);
                 }
             }
         }
+        if (contents.size() >= MIN_PAGES_FOR_REPEAT_CHECK && !result.isEmpty()) {
+            Map<Integer, Integer> componentSizes = new HashMap<>();
+            for (Integer index : result) {
+                componentSizes.merge(find(parent, index), 1, Integer::sum);
+            }
+            result.removeIf(index -> componentSizes.get(find(parent, index)) < MIN_REPEATS_IN_LONG_DOCUMENT
+                    && !isBarePageNumber(contents.get(index)));
+        }
         return result;
+    }
+
+    /** A folio on its own ("315", "xiv"): never body text, however rarely it repeats. */
+    private static boolean isBarePageNumber(IObject object) {
+        String value = null;
+        if (object instanceof SemanticTextNode) {
+            value = ((SemanticTextNode) object).getValue();
+        } else if (object instanceof TextLine) {
+            value = ((TextLine) object).getValue();
+        }
+        return value != null && value.trim().matches("\\d{1,4}|[ivxlcdm]{1,7}|[IVXLCDM]{1,7}");
+    }
+
+    private static int find(int[] parent, int index) {
+        while (parent[index] != index) {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        return index;
+    }
+
+    private static void union(int[] parent, int first, int second) {
+        parent[find(parent, first)] = find(parent, second);
     }
 
     /**

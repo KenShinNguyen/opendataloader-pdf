@@ -21,6 +21,7 @@ import org.opendataloader.pdf.entities.SemanticFormula;
 import org.opendataloader.pdf.entities.EnrichedImageChunk;
 import org.opendataloader.pdf.entities.SemanticPicture;
 import org.opendataloader.pdf.markdown.MarkdownSyntax;
+import org.opendataloader.pdf.utils.TableOrientation;
 import org.opendataloader.pdf.utils.Base64ImageUtils;
 import org.opendataloader.pdf.utils.GeneratorUtils;
 import org.opendataloader.pdf.utils.ImagesUtils;
@@ -31,7 +32,6 @@ import org.verapdf.wcag.algorithms.entities.lists.ListItem;
 import org.verapdf.wcag.algorithms.entities.lists.PDFList;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorder;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderCell;
-import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderRow;
 import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainers;
 
 import java.io.Closeable;
@@ -371,16 +371,34 @@ public class HtmlGenerator implements Closeable {
      * @param table the table border to write
      * @throws IOException if unable to write to the output
      */
+    private static boolean hasSpanningCells(TableBorder table) {
+        for (int row = 0; row < table.getNumberOfRows(); row++) {
+            for (int col = 0; col < table.getNumberOfColumns(); col++) {
+                TableBorderCell cell = table.getRow(row).getCell(col);
+                if (cell.getRowNumber() != row || cell.getColNumber() != col) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     protected void writeTable(TableBorder table) throws IOException {
         enterTable();
         htmlWriter.write(HtmlSyntax.HTML_TABLE_TAG);
         htmlWriter.write(HtmlSyntax.HTML_LINE_BREAK);
-        for (int rowNumber = 0; rowNumber < table.getNumberOfRows(); rowNumber++) {
-            TableBorderRow row = table.getRow(rowNumber);
+        // A table printed sideways is read in its own orientation; with merged cells the
+        // spans would have to be re-derived too, so those keep the page grid.
+        int orientation = hasSpanningCells(table) ? TableOrientation.UPRIGHT : TableOrientation.of(table);
+        int rows = TableOrientation.readRows(orientation, table);
+        int columns = TableOrientation.readColumns(orientation, table);
+        for (int readRow = 0; readRow < rows; readRow++) {
             htmlWriter.write(HtmlSyntax.HTML_TABLE_ROW_TAG);
             htmlWriter.write(HtmlSyntax.HTML_LINE_BREAK);
-            for (int colNumber = 0; colNumber < table.getNumberOfColumns(); colNumber++) {
-                TableBorderCell cell = row.getCell(colNumber);
+            for (int readColumn = 0; readColumn < columns; readColumn++) {
+                int rowNumber = TableOrientation.pageRow(orientation, table, readRow, readColumn);
+                int colNumber = TableOrientation.pageColumn(orientation, table, readRow, readColumn);
+                TableBorderCell cell = table.getRow(rowNumber).getCell(colNumber);
                 if (cell.getRowNumber() == rowNumber && cell.getColNumber() == colNumber) {
                     writeCellTag(cell);
                     List<IObject> contents = cell.getContents();

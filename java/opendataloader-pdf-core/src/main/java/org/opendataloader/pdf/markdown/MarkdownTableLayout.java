@@ -15,6 +15,7 @@
  */
 package org.opendataloader.pdf.markdown;
 
+import org.opendataloader.pdf.utils.TableOrientation;
 import org.verapdf.wcag.algorithms.entities.IObject;
 import org.verapdf.wcag.algorithms.entities.SemanticHeaderOrFooter;
 import org.verapdf.wcag.algorithms.entities.SemanticTextNode;
@@ -71,20 +72,24 @@ final class MarkdownTableLayout {
             }
             TableBorder second = (TableBorder) after.get(first + 1);
             List<IObject> before = pages.get(page - 1);
-            for (int i = before.size() - 2; i > 0; i--) {
+            for (int i = before.size() - 1; i > 0; i--) {
                 if (!(before.get(i) instanceof TableBorder)) {
                     continue;
                 }
                 TableBorder table = (TableBorder) before.get(i);
                 Matcher title = TITLE.matcher(text(before.get(i - 1)));
+                // An explicit link from the geometry layer
+                // can replace the trailing "(Continued)" on the first page.
+                boolean trailer = i + 1 < before.size() && text(before.get(i + 1)).matches("(?i)\\(\\s*continued\\s*\\)");
                 if (title.matches() && title.group(1).equals(label.group(1))
-                        && text(before.get(i + 1)).matches("(?i)\\(\\s*continued\\s*\\)")
-                        && compatible(table, second)) {
+                        && (trailer || table.getNextTable() == second) && compatible(table, second)) {
                     if (preservePages) {
                         headers.put(second, headers.getOrDefault(table, table));
                     } else {
                         next.put(table, second);
-                        omitted.add(before.get(i + 1));
+                        if (trailer) {
+                            omitted.add(before.get(i + 1));
+                        }
                         omitted.add(after.get(first));
                         omitted.add(second);
                     }
@@ -92,6 +97,27 @@ final class MarkdownTableLayout {
                 break;
             }
         }
+    }
+
+    static boolean repeatsHeader(TableBorder first, TableBorder next) {
+        int header = groupTitle(first) == null ? 0 : 1;
+        boolean nonempty = false;
+        for (int c = 0; c < first.getNumberOfColumns(); c++) {
+            String original = cellText(first.getCell(header, c));
+            if (!original.equals(cellText(next.getCell(0, c)))) {
+                return false;
+            }
+            nonempty |= !original.isEmpty();
+        }
+        return nonempty;
+    }
+
+    private static String cellText(TableBorderCell cell) {
+        StringBuilder value = new StringBuilder();
+        for (IObject item : cell.getContents()) {
+            value.append(text(item)).append(' ');
+        }
+        return value.toString().trim().replaceAll("\\s+", " ");
     }
 
     private static String text(IObject item) {
@@ -151,6 +177,11 @@ final class MarkdownTableLayout {
                     }
                     TextChunk run = ((SemanticTextNode) item).getFirstLine().getFirstTextChunk();
                     int vote = run.isBottomUpVerticalText() ? 1 : run.isUpBottomVerticalText() ? -1 : 0;
+                    if (vote == 0) {
+                        int directionFromAdvances = TableOrientation.direction(run);
+                        vote = directionFromAdvances == TableOrientation.ROTATED_COUNTER_CLOCKWISE ? 1
+                                : directionFromAdvances == TableOrientation.ROTATED_CLOCKWISE ? -1 : 0;
+                    }
                     if (vote == 0 || (direction != 0 && direction != vote)) {
                         return 0;
                     }

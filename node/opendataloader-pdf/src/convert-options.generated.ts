@@ -47,6 +47,8 @@ export interface ConvertOptions {
   includeHeaderFooter?: boolean;
   /** Detect strikethrough text and wrap with ~~ in Markdown output or <del></del> tag in HTML output (experimental) */
   detectStrikethrough?: boolean;
+  /** Also pack each document's output files and its images folder into <name>.zip in the output folder */
+  zipOutput?: boolean;
   /** Hybrid backend (requires a running server). Quick start: pip install "opendataloader-pdf[hybrid]" && opendataloader-pdf-hybrid --port 5002. For remote servers use --hybrid-url. Values: off (default), docling-fast, hancom-ai. Ignored when --use-struct-tree is set on a tagged PDF (structure tree takes precedence) */
   hybrid?: string;
   /** Hybrid triage mode. Values: auto (default, dynamic triage), full (skip triage, all pages to backend) */
@@ -98,6 +100,7 @@ export interface CliOptions {
   pages?: string;
   includeHeaderFooter?: boolean;
   detectStrikethrough?: boolean;
+  zipOutput?: boolean;
   hybrid?: string;
   hybridMode?: string;
   hybridUrl?: string;
@@ -180,6 +183,9 @@ export function buildConvertOptions(cliOptions: CliOptions): ConvertOptions {
   }
   if (cliOptions.detectStrikethrough) {
     convertOptions.detectStrikethrough = true;
+  }
+  if (cliOptions.zipOutput) {
+    convertOptions.zipOutput = true;
   }
   if (cliOptions.hybrid !== undefined && cliOptions.hybrid !== null) {
     convertOptions.hybrid = cliOptions.hybrid;
@@ -301,6 +307,9 @@ export function buildArgs(options: ConvertOptions): string[] {
   }
   if (options.detectStrikethrough) {
     args.push('--detect-strikethrough');
+  }
+  if (options.zipOutput) {
+    args.push('--zip-output');
   }
   if (options.hybrid !== undefined && options.hybrid !== null) {
     args.push('--hybrid', String(options.hybrid));

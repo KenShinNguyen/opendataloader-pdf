@@ -52,8 +52,23 @@ public class ContentFilterProcessor {
      */
     public static List<IObject> getFilteredContents(String inputPdfName, List<IChunk> contents, int pageNumber,
                                                     Config config) throws IOException {
+        return getFilteredContents(inputPdfName, contents, pageNumber, config, false);
+    }
+
+    /**
+     * Same as {@link #getFilteredContents(String, List, int, Config)}, but with {@code
+     * deferUndefinedCharacters} the unmapped-glyph placeholders are left in place so the
+     * caller can resolve them once for the whole document with {@link
+     * TextProcessor#replaceUndefinedCharactersInDocument}, which pools glyph evidence
+     * across pages.
+     */
+    public static List<IObject> getFilteredContents(String inputPdfName, List<IChunk> contents, int pageNumber,
+                                                    Config config, boolean deferUndefinedCharacters)
+            throws IOException {
         List<IObject> pageContents = filterChunks(contents, pageNumber, config);
-        TextProcessor.replaceUndefinedCharacters(pageContents, config.getReplaceInvalidChars());
+        if (!deferUndefinedCharacters) {
+            TextProcessor.replaceUndefinedCharacters(pageContents, config.getReplaceInvalidChars());
+        }
         return pageContents;
     }
 
