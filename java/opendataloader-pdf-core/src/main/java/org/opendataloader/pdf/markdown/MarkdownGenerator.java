@@ -326,14 +326,12 @@ public class MarkdownGenerator implements Closeable {
         int skipped = 0;
         for (int i = index + 1; i < flat.size() && skipped <= MAX_INTERRUPTIONS; i++) {
             IObject candidate = flat.get(i);
+            if (isInterruption(candidate, paragraph)) {
+                skipped++;
+                continue;
+            }
             String continuation = continuationText(candidate);
-            if (continuation != null) {
-                return startsLowerCase(continuation) ? i : -1;
-            }
-            if (!isInterruption(candidate, paragraph)) {
-                return -1;
-            }
-            skipped++;
+            return continuation != null && startsLowerCase(continuation) ? i : -1;
         }
         return -1;
     }
