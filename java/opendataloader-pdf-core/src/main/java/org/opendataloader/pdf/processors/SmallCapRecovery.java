@@ -15,6 +15,8 @@
  */
 package org.opendataloader.pdf.processors;
 
+import org.apache.fontbox.ttf.GlyphData;
+import org.apache.fontbox.ttf.GlyphDescription;
 import org.apache.fontbox.ttf.OpenTypeFont;
 import org.apache.fontbox.ttf.TrueTypeFont;
 import org.apache.pdfbox.Loader;
@@ -30,35 +32,105 @@ import org.verapdf.wcag.algorithms.entities.IObject;
 import org.verapdf.wcag.algorithms.entities.content.TextChunk;
 
 import java.io.File;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-/** Read named small capitals when an embedded OpenType font lacks a Unicode map. */
+/** Recover glyphs with missing Unicode mappings from embedded font data. */
 final class SmallCapRecovery extends PDFTextStripper {
     private static final Logger LOGGER = Logger.getLogger(SmallCapRecovery.class.getName());
+    private static final String KNOWN_FONT = "EBGaramond-";
     private final Map<Integer, List<TextChunk>> targets = new HashMap<>();
+    private final Map<PDFont, Map<Integer, String>> decodedGlyphs = new IdentityHashMap<>();
+
+    private static class KnownOutlines {
+        static final Properties GLYPHS = load();
+
+        private static Properties load() {
+            Properties outlines = new Properties();
+            try (InputStream source = SmallCapRecovery.class.getResourceAsStream("eb-garamond-outlines.properties")) {
+                if (source != null) {
+                    outlines.load(source);
+                }
+            } catch (IOException ex) {
+                LOGGER.log(Level.FINE, "Could not load glyph outline mappings", ex);
+            }
+            return outlines;
+        }
+    }
+
+    private static String outlineKey(TrueTypeFont font, int glyphId) throws IOException {
+        if (glyphId <= 0 || glyphId >= font.getNumberOfGlyphs() || font.getGlyph() == null) {
+            return null;
+        }
+        GlyphData dataForGlyph = font.getGlyph().getGlyph(glyphId);
+        GlyphDescription glyph = dataForGlyph == null ? null : dataForGlyph.getDescription();
+        if (glyph == null || glyph.getPointCount() == 0) {
+            return null;
+        }
+        ByteBuffer data = ByteBuffer.allocate(12 + 4 * glyph.getContourCount() + 5 * glyph.getPointCount());
+        data.putInt(font.getUnitsPerEm()).putInt(glyph.getContourCount()).putInt(glyph.getPointCount());
+        for (int i = 0; i < glyph.getContourCount(); i++) {
+            data.putInt(glyph.getEndPtOfContours(i));
+        }
+        for (int i = 0; i < glyph.getPointCount(); i++) {
+            data.putShort(glyph.getXCoordinate(i)).putShort(glyph.getYCoordinate(i));
+            data.put((byte) (glyph.getFlags(i) & 1)); // On-curve bit only, independent of compression.
+        }
+        try {
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(data.array()));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static boolean isKnownFont(String name) {
+        return name != null && (name.startsWith(KNOWN_FONT)
+                || (name.length() > 7 && name.charAt(6) == '+' && name.startsWith(KNOWN_FONT, 7)));
+    }
+
+    private static boolean missing(char character) {
+        return character == '\uFFFD' || character == 0;
+    }
 
     static void recover(String file, String password, List<List<IObject>> pages) {
         SmallCapRecovery reader = new SmallCapRecovery();
         for (int page = 0; page < pages.size(); page++) {
             List<TextChunk> runs = new ArrayList<>();
+            List<TextChunk> knownFontRuns = new ArrayList<>();
             for (IObject item : pages.get(page)) {
                 if (item instanceof TextChunk) {
                     TextChunk chunk = (TextChunk) item;
-                    if (chunk.getValue().length() <= 128 && chunk.getValue().contains("\uFFFD\uFFFD") && chunk.getSymbolEnds() != null
-                            && chunk.getSymbolEnds().size() == chunk.getValue().length() + 1) {
+                    String value = chunk.getValue();
+                    if (value == null || chunk.getSymbolEnds() == null
+                            || chunk.getSymbolEnds().size() != value.length() + 1) {
+                        continue;
+                    }
+                    if (isKnownFont(chunk.getFontName()) && (value.indexOf(0) >= 0 || value.indexOf('\uFFFD') >= 0)) {
+                        knownFontRuns.add(chunk);
+                    } else if (value.length() <= 128 && value.contains("\uFFFD\uFFFD")) {
                         runs.add(chunk);
                     }
                 }
             }
-            // Skip pages with widespread encoding damage. They need OCR.
-            if (!runs.isEmpty() && runs.size() <= 32) {
-                reader.targets.put(page + 1, runs);
+            // Retain the existing bound for the CFF path.
+            if (runs.size() <= 32) {
+                knownFontRuns.addAll(runs);
+            }
+            if (!knownFontRuns.isEmpty()) {
+                reader.targets.put(page + 1, knownFontRuns);
             }
         }
         if (reader.targets.isEmpty()) {
@@ -67,7 +139,7 @@ final class SmallCapRecovery extends PDFTextStripper {
         try (PDDocument pdf = Loader.loadPDF(new File(file), password == null ? "" : password)) {
             reader.writeText(pdf, java.io.Writer.nullWriter());
         } catch (IOException | RuntimeException ex) {
-            LOGGER.log(Level.FINE, "Could not resolve small capitals", ex);
+            LOGGER.log(Level.FINE, "Could not resolve missing glyphs", ex);
         }
     }
 
@@ -83,31 +155,58 @@ final class SmallCapRecovery extends PDFTextStripper {
                 ? String.valueOf(Character.toUpperCase(name.charAt(0))) : null;
     }
 
+    private String decode(PDType0Font font, int code) throws IOException {
+        if (!(font.getDescendantFont() instanceof PDCIDFontType2)) {
+            return null;
+        }
+        TrueTypeFont embedded = ((PDCIDFontType2) font.getDescendantFont()).getTrueTypeFont();
+        int glyphId = font.codeToGID(code);
+        if (embedded instanceof OpenTypeFont && ((OpenTypeFont) embedded).getCFF() != null) {
+            return smallCap(((OpenTypeFont) embedded).getCFF().getFont().getCharset().getNameForGID(glyphId));
+        }
+        if (embedded == null || !isKnownFont(font.getName())) {
+            return null;
+        }
+        String key = outlineKey(embedded, glyphId);
+        return key == null ? null : KnownOutlines.GLYPHS.getProperty(key);
+    }
+
     @Override
     protected void showGlyph(Matrix matrix, PDFont font, int code, Vector advance) throws IOException {
         if (!(font instanceof PDType0Font) || !font.isEmbedded()) {
             return;
         }
+        boolean knownFont = isKnownFont(font.getName());
+        if (knownFont) {
+            String mapped = font.toUnicode(code);
+            if (mapped != null && !mapped.isEmpty() && !missing(mapped.charAt(0))) {
+                return;
+            }
+        }
+        // In these runs, the preceding glyph's end is not the current origin
+        // when the PDF positions letters separately. Match the actual end.
+        double glyphEnd = matrix.getTranslateX() + advance.getX() * matrix.getScaleX();
         for (TextChunk chunk : targets.get(getCurrentPageNo())) {
-            if (!font.getName().equals(chunk.getFontName()) || Math.abs(chunk.getBaseLine() - matrix.getTranslateY()) > 0.5) {
+            if (!font.getName().equals(chunk.getFontName())
+                    || Math.abs(chunk.getBaseLine() - matrix.getTranslateY()) > 0.5) {
                 continue;
             }
             String value = chunk.getValue();
-            for (int i = value.indexOf('\uFFFD'); i >= 0; i = value.indexOf('\uFFFD', i + 1)) {
-                if (Math.abs(chunk.getSymbolStartCoordinate(i) - matrix.getTranslateX()) > 0.5) {
+            for (int i = 0; i < value.length(); i++) {
+                if (!missing(value.charAt(i))
+                        || (knownFont
+                                ? Math.abs(chunk.getSymbolEndCoordinate(i) - glyphEnd) > 0.5
+                                : Math.abs(chunk.getSymbolStartCoordinate(i) - matrix.getTranslateX()) > 0.5)) {
                     continue;
                 }
-                PDType0Font type = (PDType0Font) font;
-                if (!(type.getDescendantFont() instanceof PDCIDFontType2)) {
-                    continue;
+                Map<Integer, String> byCode = decodedGlyphs.computeIfAbsent(font, ignored -> new HashMap<>());
+                if (!byCode.containsKey(code)) {
+                    byCode.put(code, decode((PDType0Font) font, code));
                 }
-                TrueTypeFont embedded = ((PDCIDFontType2) type.getDescendantFont()).getTrueTypeFont();
-                if (embedded instanceof OpenTypeFont && ((OpenTypeFont) embedded).getCFF() != null) {
-                    String name = ((OpenTypeFont) embedded).getCFF().getFont().getCharset().getNameForGID(type.codeToGID(code));
-                    String letter = smallCap(name);
-                    if (letter != null) {
-                        chunk.setValue(value.substring(0, i) + letter + value.substring(i + 1));
-                    }
+                String replacement = byCode.get(code);
+                if (replacement != null) {
+                    chunk.setValue(value.substring(0, i) + replacement + value.substring(i + 1));
+                    break;
                 }
             }
         }
