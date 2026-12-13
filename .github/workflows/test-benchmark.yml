@@ -49,6 +49,9 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
 
+      - name: Markdown quality and outline tests
+        run: python scripts/test_markdown_quality.py
+
       - name: Ruff (Python)
         working-directory: python/opendataloader-pdf
         run: uvx ruff check src tests

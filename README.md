@@ -319,6 +319,32 @@ Enterprise-grade AI document analysis via [Hancom Data Loader](https://sdk.hanco
 
 Combine formats: `format="json,markdown"`
 
+### Linked Markdown outline and quality checks
+
+From a source checkout, run the standalone checker after conversion with Python 3.
+It writes a new file alongside the input so relative image links still work.
+
+```bash
+python3 scripts/check-markdown-quality.py book.md --toc-output reading.md --toc-depth 4
+python3 scripts/check-markdown-quality.py reading.md --json
+```
+
+The outline uses explicit HTML anchors for ATX headings, including repeated titles.
+Depth defaults to 3 and ranges from 1 to 6. Use a Markdown viewer that preserves
+HTML anchors. Existing files are never overwritten. Omit `--toc-output` for a
+read-only check.
+
+The checker reports heading jumps, broken generated anchors, missing or empty
+local inline images, duplicate or unmatched notes and text anomalies. Remote
+images are skipped. Exit status 1 indicates findings and 2 indicates invalid
+arguments. The generated file remains available for review if checks fail.
+
+To compare with a plain-text extraction of the same PDF, add
+`--reference book.txt` and optionally `--min-coverage 0.95`. Choose the threshold
+for your corpus. The ordered word comparison excludes the generated outline.
+Moved footnotes and changes in reading order can lower the score even when
+the words are present. Review the longest unmatched spans before inferring loss.
+
 ### JSON Output Example
 
 ```json
