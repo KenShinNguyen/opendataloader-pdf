@@ -151,7 +151,7 @@ public class MarkdownGenerator implements Closeable {
                     if (joinAcrossBreaks && isPlainParagraph(content)) {
                         String joined = joinBrokenParagraph(flat, index, consumed);
                         if (joined != null) {
-                            markdownWriter.write(getCorrectMarkdownString(joined));
+                            writeProse(joined);
                             writeContentsSeparator();
                             continue;
                         }
@@ -319,24 +319,35 @@ public class MarkdownGenerator implements Closeable {
         return -1;
     }
 
-    /** Text of a paragraph, or of a one-item list made from a continuation line, else null. */
+    /** Text of a paragraph, or of a list made from continuation lines, else null. */
     private String continuationText(IObject object) {
         if (isPlainParagraph(object)) {
             return paragraphText((SemanticTextNode) object);
         }
-        if (object instanceof PDFList && ((PDFList) object).getNumberOfListItems() == 1) {
-            ListItem item = ((PDFList) object).getListItems().get(0);
-            StringBuilder builder = new StringBuilder();
-            for (TextLine line : item.getLines()) {
-                if (builder.length() > 0) {
-                    builder.append(' ');
+        if (object instanceof PDFList) {
+            PDFList list = (PDFList) object;
+            StringBuilder result = new StringBuilder();
+            for (ListItem item : list.getListItems()) {
+                String value = continuationLines(item.getLines());
+                // Never consume nested content or a real sequence of list labels.
+                if (!item.getContents().isEmpty() || !startsLowerCase(value)
+                        || (list.getNumberOfListItems() > 1
+                        && !isProseLabel(list.getNumberingStyle(), value, item.getLabelLength()))) {
+                    return null;
                 }
-                getTextFromLineForMarkdown(line, builder);
+                if (result.length() > 0) {
+                    result.append(' ');
+                }
+                result.append(value);
             }
-            String value = builder.toString().trim();
-            return startsLowerCase(value) ? value : null;
+            return result.length() == 0 ? null : result.toString();
         }
         return null;
+    }
+
+    static String continuationLines(List<TextLine> lines) {
+        // trim() would strip the control character closing a trailing footnote.
+        return GeneratorUtils.getTextFromLines(lines, OutputType.MD).strip();
     }
 
     private boolean isInterruption(IObject object, SemanticTextNode paragraph) {
@@ -597,6 +608,9 @@ public class MarkdownGenerator implements Closeable {
             if (!isInsideTable()) {
                 marker = listItemMarker(list.getNumberingStyle(), itemText, item.getLabelLength());
                 if (itemText.regionMatches(true, 0, "DOI:", 0, 4)
+                        || (NumberingStyleNames.ARABIC_NUMBERS.equals(list.getNumberingStyle())
+                        && item == list.getListItems().get(0) && list.getNumberOfListItems() > 1
+                        && startsLowerCase(itemText) && item.getLabelLength() == 0)
                         || isProseLabel(list.getNumberingStyle(), itemText, item.getLabelLength())) {
                     marker = "";
                 } else if (markerReplacesLabel(list.getNumberingStyle(), marker)) {
@@ -840,6 +854,10 @@ public class MarkdownGenerator implements Closeable {
         if (textNode instanceof SemanticHeading) {
             value = PART_HEADING.matcher(value).replaceFirst("$1t$2");
         }
+        writeProse(value);
+    }
+
+    private void writeProse(String value) throws IOException {
         // Preserve the literal footnote marker on source credits. Otherwise
         // CommonMark interprets the credit itself as an unordered list.
         if (value.startsWith("* Modified from ") || value.startsWith("* Adapted from ") || value.startsWith("* Source:")) {
@@ -1106,7 +1124,9 @@ public class MarkdownGenerator implements Closeable {
                 while (stringBuilder.length() > 0 && stringBuilder.charAt(stringBuilder.length() - 1) == ' ') {
                     stringBuilder.setLength(stringBuilder.length() - 1);
                 }
-                stringBuilder.append(FOOTNOTE_MARKER_START).append(value.trim()).append(FOOTNOTE_MARKER_END);
+                for (String number : value.trim().split(",")) {
+                    stringBuilder.append(FOOTNOTE_MARKER_START).append(number).append(FOOTNOTE_MARKER_END);
+                }
                 previous = chunk;
                 continue;
             }
@@ -1126,7 +1146,7 @@ public class MarkdownGenerator implements Closeable {
 
     static final char FOOTNOTE_MARKER_START = '\u0001';
     static final char FOOTNOTE_MARKER_END = '\u0002';
-    private static final Pattern FOOTNOTE_MARKER_VALUE = Pattern.compile("\\s*\\d{1,3}\\s*");
+    private static final Pattern FOOTNOTE_MARKER_VALUE = Pattern.compile("\\s*\\d{1,3}(?:,\\d{1,3})*\\s*");
     /** A note reference is set clearly smaller than the text it follows ... */
     private static final double MAX_FOOTNOTE_MARKER_SIZE_RATIO = 0.8;
     /** ... and raised: its baseline sits at least this share of the text size higher. */

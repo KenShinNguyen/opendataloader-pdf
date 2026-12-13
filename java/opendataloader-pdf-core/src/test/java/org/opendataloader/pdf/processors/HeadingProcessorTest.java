@@ -115,6 +115,23 @@ public class HeadingProcessorTest {
     }
 
     @Test
+    void introductionBeforeLargerPartStartsAtRoot() {
+        SemanticHeading intro = new SemanticHeading();
+        SemanticHeading section = new SemanticHeading();
+        SemanticHeading part = new SemanticHeading();
+        SemanticHeading chapter = new SemanticHeading();
+        intro.setHeadingLevel(2);
+        section.setHeadingLevel(5);
+        part.setHeadingLevel(1);
+        chapter.setHeadingLevel(2);
+        HeadingStructureProcessor.relevelHeadings(List.of(List.of(intro, section), List.of(part, chapter)));
+        Assertions.assertEquals(1, intro.getHeadingLevel());
+        Assertions.assertEquals(2, section.getHeadingLevel());
+        Assertions.assertEquals(1, part.getHeadingLevel());
+        Assertions.assertEquals(2, chapter.getHeadingLevel());
+    }
+
+    @Test
     public void testDetectHeadingsLevels() {
         StaticContainers.setIsDataLoader(true);
         List<SemanticHeading> headings = new ArrayList<>();
