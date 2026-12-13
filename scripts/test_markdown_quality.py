@@ -52,6 +52,12 @@ class MarkdownQualityTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             with_toc("Plain body", 1)
 
+    def test_glyph_check_ignores_punctuation_and_url_queries(self):
+        text = ("Ask ‘why?’ or visit https://example.com/watch?v=1.\n"
+                "www.example.com/watch?v=2\ncontinued_path?language=en\n"
+                "di?erent insu?-cient a�b")
+        self.assertEqual(check(text), {"lost-glyph": [4, 4, 4]})
+
     def test_images(self):
         (self.root / "a b.png").write_bytes(b"image")
         (self.root / "empty.png").touch()

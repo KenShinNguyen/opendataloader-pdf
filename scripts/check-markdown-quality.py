@@ -178,7 +178,11 @@ def check(markdown, directory=None):
             definitions.add(definition[1])
             inline = inline[definition.end():]
         references.update(re.findall(r"(?<!\\)\[\^([^\]\s]+)\]", inline))
-        for _ in re.finditer("[A-Za-z][?\uFFFD][A-Za-z\u2019'-]", line):
+        # Question marks inside URLs and before closing quotation marks
+        # are valid punctuation. A query can start on a continuation line.
+        # Count replacement characters separately.
+        prose = re.sub(r"(?:https?://|www\.)[^\s<>]+", "", line, flags=re.I)
+        for _ in re.finditer(r"(?<=[A-Za-z])\?(?![\w%.-]+=)(?=[A-Za-z]|-[A-Za-z])", prose):
             add("lost-glyph", number)
         for _ in re.finditer("\uFFFD", line):
             add("lost-glyph", number)
