@@ -148,6 +148,9 @@ public class MarkdownGenerator implements Closeable {
                     if (!isSupportedContent(content) || consumed.contains(content) || layout.skip(content)) {
                         continue;
                     }
+                    if (!(content instanceof SemanticHeading || content instanceof PDFList)) {
+                        listLabel = null;
+                    }
                     if (joinAcrossBreaks && isPlainParagraph(content)) {
                         String joined = joinBrokenParagraph(flat, index, consumed);
                         if (joined != null) {
@@ -156,7 +159,25 @@ public class MarkdownGenerator implements Closeable {
                             continue;
                         }
                     }
-                    this.write(content);
+                    if (content instanceof SemanticHeading && index + 1 < flat.size()
+                            && trackPartAndCheckRecap((SemanticHeading) content, flat.get(index + 1))) {
+                        SemanticHeading recap = (SemanticHeading) flat.get(index + 1);
+                        markdownWriter.write("## ");
+                        writeSemanticTextNode((SemanticHeading) content);
+                        markdownWriter.write(" — ");
+                        writeSemanticTextNode(recap);
+                        consumed.add(recap);
+                        subtitleStyle = null;
+                        listLabel = null;
+                    } else {
+                        this.write(content);
+                    }
+                    if (joinAcrossBreaks && !includeHeaderFooter && content instanceof PDFList
+                            && !(this instanceof MarkdownHTMLGenerator)
+                            && continuesBullets((PDFList) content, flat, index)) {
+                        // writeList already terminated the last item with a newline.
+                        continue;
+                    }
                     writeContentsSeparator();
                 }
             }
@@ -596,6 +617,26 @@ public class MarkdownGenerator implements Closeable {
         }
     }
 
+    static boolean continuesBullets(PDFList list, List<IObject> flat, int index) {
+        if (!NumberingStyleNames.UNORDERED.equals(list.getNumberingStyle())
+                || list.getNumberOfListItems() == 0 || list.getPageNumber() == null
+                || !list.getLastListItem().getContents().isEmpty()) {
+            return false;
+        }
+        int next = index + 1;
+        while (next < flat.size() && flat.get(next) instanceof SemanticHeaderOrFooter) {
+            next++;
+        }
+        if (next >= flat.size() || !(flat.get(next) instanceof PDFList)) {
+            return false;
+        }
+        PDFList following = (PDFList) flat.get(next);
+        return list.getNumberingStyle().equals(following.getNumberingStyle())
+                && following.getNumberOfListItems() > 0 && following.getPageNumber() != null
+                && following.getPageNumber() == list.getPageNumber() + 1
+                && sameStyle(list.getLastListItem().getFirstLine(), following.getFirstListItem().getFirstLine());
+    }
+
     protected void writeList(PDFList list) throws IOException {
         if (isFootnoteList(list)) {
             writeFootnoteList(list);
@@ -629,7 +670,18 @@ public class MarkdownGenerator implements Closeable {
                 // item's own text starts, or Markdown reads it as a sibling of this item
                 // instead of a child of it.
                 listIndent = parentIndent + repeatSpace(marker.length());
-                writeContents(itemContents, false);
+                // A second group label can be attached to the preceding bullet.
+                if (parentIndent.isEmpty() && !isInsideTable() && listLabel != null
+                        && NumberingStyleNames.UNORDERED.equals(list.getNumberingStyle())
+                        && item != list.getLastListItem() && itemContents.size() == 1
+                        && isPlainParagraph(itemContents.get(0))
+                        && matchesListLabel((SemanticParagraph) itemContents.get(0))) {
+                    markdownWriter.write("#".repeat(listLabelLevel) + " ");
+                    writeSemanticTextNode((SemanticParagraph) itemContents.get(0));
+                    writeContentsSeparator();
+                } else {
+                    writeContents(itemContents, false);
+                }
                 listIndent = parentIndent;
             }
         }
@@ -1023,10 +1075,56 @@ public class MarkdownGenerator implements Closeable {
         markdownWriter.write(getCorrectMarkdownString(value));
     }
 
+    private String currentPart;
+    private TextLine subtitleStyle;
+    private int subtitleParentLevel;
+    private TextLine listLabel;
+    private int listLabelLevel;
+
+    // Preserve both labels while avoiding a second top-level entry for the same part.
+    boolean trackPartAndCheckRecap(SemanticHeading heading, IObject next) {
+        if (!Integer.valueOf(1).equals(heading.getHeadingLevel())) {
+            return false;
+        }
+        String title = heading.getValue().trim();
+        boolean repeated = title.equals(currentPart);
+        currentPart = title.matches("(?i)Part +(?:[0-9]+|[IVXLCDM]+)") ? title : null;
+        return repeated && next instanceof SemanticHeading
+                && Integer.valueOf(2).equals(((SemanticHeading) next).getHeadingLevel())
+                && java.util.Objects.equals(heading.getPageNumber(), next.getPageNumber())
+                && ((SemanticHeading) next).getValue().trim().matches(
+                        "(?i)(?:summary|review|conclusion|recap|questions)\\b.*");
+    }
+
+    private static boolean sameStyle(TextLine first, TextLine second) {
+        if (first == null || second == null || first.getFirstTextChunk() == null
+                || second.getFirstTextChunk() == null) {
+            return false;
+        }
+        String face = first.getFirstTextChunk().getFontName();
+        return face != null && face.equals(second.getFirstTextChunk().getFontName())
+                && Math.abs(first.getFontSize() - second.getFontSize()) < 0.25;
+    }
+
+    boolean matchesListLabel(SemanticParagraph paragraph) {
+        return paragraph.getLinesNumber() == 1 && paragraph.getValue().trim().endsWith(":")
+                && sameStyle(listLabel, paragraph.getFirstLine());
+    }
+
     protected void writeHeading(SemanticHeading heading) throws IOException {
         if (!isInsideTable()) {
             // Cap heading level to 1-6 per Markdown specification
             int headingLevel = Math.min(6, Math.max(1, heading.getHeadingLevel()));
+            if (subtitleStyle != null && headingLevel <= subtitleParentLevel) {
+                if (headingLevel == subtitleParentLevel && sameStyle(subtitleStyle, heading.getFirstLine())) {
+                    headingLevel = Math.min(6, headingLevel + 1);
+                } else {
+                    subtitleStyle = null;
+                }
+            }
+            listLabel = heading.getLinesNumber() == 1 && heading.getValue().trim().endsWith(":")
+                    ? heading.getFirstLine() : null;
+            listLabelLevel = headingLevel;
             markdownWriter.write(MarkdownSyntax.HEADING_LEVEL.repeat(headingLevel));
             markdownWriter.write(MarkdownSyntax.SPACE);
             if (heading.getLinesNumber() == 2) {
@@ -1038,6 +1136,8 @@ public class MarkdownGenerator implements Closeable {
                         && Math.abs(title.getLeftX() - subtitle.getLeftX()) < 1.0
                         && !java.util.Objects.equals(title.getFirstTextChunk().getFontName(),
                                 subtitle.getFirstTextChunk().getFontName())) {
+                    subtitleStyle = subtitle;
+                    subtitleParentLevel = headingLevel;
                     writeSingleLine(title);
                     writeContentsSeparator();
                     markdownWriter.write(MarkdownSyntax.HEADING_LEVEL.repeat(Math.min(6, headingLevel + 1)));

@@ -16,6 +16,9 @@
 package org.opendataloader.pdf.markdown;
 
 import org.junit.jupiter.api.Test;
+import java.util.List;
+import org.verapdf.wcag.algorithms.entities.lists.ListItem;
+import org.verapdf.wcag.algorithms.entities.lists.PDFList;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.opendataloader.pdf.api.Config;
@@ -412,5 +415,74 @@ public class MarkdownGeneratorTest {
         writer.flush();
 
         assertEquals("2454", writer.toString());
+    }
+    private SemanticHeading heading(String text, String face, int level) {
+        SemanticHeading heading = new SemanticHeading();
+        heading.add(line(text, face, 110));
+        heading.setHeadingLevel(level);
+        return heading;
+    }
+
+    @Test
+    void subtitlePeersStopAtTheNextSection() throws java.io.IOException {
+        java.io.StringWriter out = new java.io.StringWriter();
+        MarkdownGenerator generator = new MarkdownGenerator(out, new Config());
+        SemanticHeading pair = heading("Section", "Display", 3);
+        pair.add(line("First", "Italic", 80));
+        generator.writeHeading(pair);
+        generator.writeContentsSeparator();
+        generator.writeHeading(heading("Second", "Italic", 3));
+        generator.writeContentsSeparator();
+        generator.writeHeading(heading("New chapter", "Display", 2));
+        generator.writeContentsSeparator();
+        generator.writeHeading(heading("Other", "Italic", 3));
+        assertEquals("### Section\n\n#### First\n\n#### Second\n\n## New chapter\n\n### Other", out.toString());
+    }
+
+    @Test
+    void onlyRepeatedPartsBeforeRecapsAreFolded() {
+        MarkdownGenerator generator = new MarkdownGenerator(new java.io.StringWriter(), new Config());
+        SemanticHeading summary = heading("Summary and exercises", "Title", 2);
+        SemanticHeading part = heading("Part IV", "Display", 1);
+        assertFalse(generator.trackPartAndCheckRecap(part, summary));
+        assertFalse(generator.trackPartAndCheckRecap(part, heading("New chapter", "Title", 2)));
+        assertTrue(generator.trackPartAndCheckRecap(part, summary));
+        assertFalse(generator.trackPartAndCheckRecap(heading("Part V", "Display", 1), summary));
+    }
+
+    private PDFList bullets(int page) {
+        PDFList list = new PDFList();
+        list.setNumberingStyle(NumberingStyleNames.UNORDERED);
+        ListItem item = new ListItem(new BoundingBox(page, 10, 10, 120, 20), 1L);
+        item.add(line("• Item", "Body", 10));
+        list.add(item);
+        list.setPageNumber(page);
+        return list;
+    }
+
+    @Test
+    void onlyAdjacentPageBulletsContinue() {
+        PDFList first = bullets(1);
+        PDFList second = bullets(2);
+        assertTrue(MarkdownGenerator.continuesBullets(first, List.of(first, second), 0));
+        assertFalse(MarkdownGenerator.continuesBullets(first, List.of(first, bullets(3)), 0));
+        assertFalse(MarkdownGenerator.continuesBullets(first, List.of(first, new SemanticParagraph(), second), 0));
+        second.setNumberingStyle(NumberingStyleNames.ARABIC_NUMBERS);
+        assertFalse(MarkdownGenerator.continuesBullets(first, List.of(first, second), 0));
+    }
+
+    @Test
+    void listGroupLabelsRequireTheSameFaceAndColon() throws java.io.IOException {
+        MarkdownGenerator generator = new MarkdownGenerator(new java.io.StringWriter(), new Config());
+        generator.writeHeading(heading("Group A:", "Italic", 4));
+        SemanticParagraph label = new SemanticParagraph();
+        label.add(line("Group B:", "Italic", 10));
+        assertTrue(generator.matchesListLabel(label));
+        SemanticParagraph body = new SemanticParagraph();
+        body.add(line("Example:", "Body", 10));
+        assertFalse(generator.matchesListLabel(body));
+        SemanticParagraph prose = new SemanticParagraph();
+        prose.add(line("Comment.", "Italic", 10));
+        assertFalse(generator.matchesListLabel(prose));
     }
 }
