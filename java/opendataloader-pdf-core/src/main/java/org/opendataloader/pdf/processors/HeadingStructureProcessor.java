@@ -204,9 +204,17 @@ public final class HeadingStructureProcessor {
             newLevels.put(level, newLevel);
             previous = level;
         }
+        // The first section may precede the largest display style (e.g.
+        // an introduction before Part 1). Nest only under visible ancestors.
+        List<Integer> ancestors = new ArrayList<>();
         for (SemanticHeading heading : ordered) {
             int level = heading.getHeadingLevel() == null ? 1 : heading.getHeadingLevel();
-            heading.setHeadingLevel(newLevels.get(level));
+            int rank = newLevels.get(level);
+            while (!ancestors.isEmpty() && ancestors.get(ancestors.size() - 1) >= rank) {
+                ancestors.remove(ancestors.size() - 1);
+            }
+            ancestors.add(rank);
+            heading.setHeadingLevel(ancestors.size());
         }
     }
 

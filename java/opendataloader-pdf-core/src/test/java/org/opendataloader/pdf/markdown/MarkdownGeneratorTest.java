@@ -369,6 +369,22 @@ public class MarkdownGeneratorTest {
         assertEquals("9 Author.\n\n10 Editor.", out.toString());
     }
 
+    @Test
+    void preservesGroupedReferencesAtEndOfContinuation() {
+        TextLine line = line("continued.", "Body", 120);
+        line.add(new TextChunk(new BoundingBox(0, 120, 124, 130, 130), "1,2,3", 6, 124));
+        MarkdownGenerator generator = new MarkdownGenerator(new java.io.StringWriter(), new Config());
+        assertEquals("continued.[^1][^2][^3]", generator.getCorrectMarkdownString(
+                MarkdownGenerator.continuationLines(java.util.List.of(line))));
+    }
+
+    @Test
+    void ordinaryCommaSeparatedNumbersRemainText() {
+        TextLine line = line("values", "Body", 120);
+        line.add(new TextChunk(new BoundingBox(0, 120, 120, 130, 130), "1,2", 10, 120));
+        assertEquals("values 1,2", MarkdownGenerator.continuationLines(java.util.List.of(line)));
+    }
+
     // ----- table cell separators -----
 
     /**

@@ -40,6 +40,15 @@ class BookLayoutTest {
                 text, font, size, 400, 0, y, new double[]{0}, ends, 0);
     }
 
+    @Test
+    void recoversOnlyExplicitLatinSmallCapitalNames() {
+        assertEquals("A", SmallCapRecovery.smallCap("a.sc"));
+        assertEquals("D", SmallCapRecovery.smallCap("D.sc"));
+        assertEquals(null, SmallCapRecovery.smallCap(null));
+        assertEquals(null, SmallCapRecovery.smallCap("ff.sc"));
+        assertEquals(null, SmallCapRecovery.smallCap("a.alt"));
+    }
+
     private TextChunk word(String value) {
         return run(value, "Body", 10, 6, 0, 50);
     }

@@ -351,6 +351,7 @@ public class DocumentProcessor {
 
             // Recover split words and names first. Then pool the remaining glyphs
             // across selected pages before replacing anything with a fallback.
+            SmallCapRecovery.recover(getParsedPdfPath(inputPdfName), parsedPassword, contents);
             LigatureEvidence.recover(contents);
             TextProcessor.replaceUndefinedCharactersInDocument(contents, config.getReplaceInvalidChars());
             TextProcessor.replaceSymbolFontBullets(contents);
