@@ -15,6 +15,12 @@
  */
 package org.opendataloader.pdf.processors;
 
+import org.verapdf.as.ASAtom;
+import org.verapdf.cos.COSObjType;
+import org.verapdf.cos.COSObject;
+import org.verapdf.pd.PDAnnotation;
+import org.verapdf.pd.PDDocument;
+import org.verapdf.pd.PDPage;
 import org.verapdf.wcag.algorithms.entities.IObject;
 import org.verapdf.wcag.algorithms.entities.content.LineArtChunk;
 import org.verapdf.wcag.algorithms.entities.content.LineChunk;
@@ -46,6 +52,10 @@ public class TextDecorationProcessor {
     // Real strikethrough marks are thin rules. Text-height rectangles commonly
     // come from glyph bounds, filled artifacts, backgrounds, or table artwork.
     private static final double MAX_RULE_THICKNESS = 2.0;
+
+    // A word counts as struck out by a /StrikeOut annotation when most of its width
+    // lies inside one of the annotation's quadrilaterals.
+    private static final double MIN_ANNOTATION_OVERLAP_RATIO = 0.5;
     private static final double MAX_RULE_TO_TEXT_HEIGHT_RATIO = 0.25;
 
     /**
@@ -57,8 +67,23 @@ public class TextDecorationProcessor {
      * @param detectStrikethrough wether strikethrough text should be detected
      */
     public static void processStrikethroughAndUnderlinedText(List<IObject> pageContents, int pageNumber, boolean detectStrikethrough) {
+        processStrikethroughAndUnderlinedText(pageContents, pageNumber, detectStrikethrough, Collections.emptyList());
+    }
+
+    /**
+     * Same as {@link #processStrikethroughAndUnderlinedText(List, int, boolean)}, and also marks
+     * text covered by /StrikeOut markup annotations, which draw no line in the page content.
+     *
+     * @param strikeOutAreas areas of the page's /StrikeOut annotations, from {@link #getStrikeOutAreas}
+     */
+    public static void processStrikethroughAndUnderlinedText(List<IObject> pageContents, int pageNumber,
+                                                             boolean detectStrikethrough, List<BoundingBox> strikeOutAreas) {
         if (pageContents == null) {
             return;
+        }
+
+        if (detectStrikethrough && strikeOutAreas != null && !strikeOutAreas.isEmpty()) {
+            markStrikeOutAnnotationText(pageContents, strikeOutAreas);
         }
 
         SortedSet<LineChunk> horizontalLines = StaticContainers.getLinesCollection() != null ?
@@ -122,6 +147,125 @@ public class TextDecorationProcessor {
             }
         }
 
+    }
+
+    /**
+     * Reads the /StrikeOut annotations of every page. The document is not safe to read from
+     * worker threads, so call this on the thread that opened it, before per-page parallel work.
+     *
+     * @return one list of areas per page (empty when the page has none)
+     */
+    public static List<List<BoundingBox>> collectStrikeOutAreas(PDDocument document, int totalPages) {
+        List<List<BoundingBox>> areas = new ArrayList<>(totalPages);
+        for (int pageNumber = 0; pageNumber < totalPages; pageNumber++) {
+            areas.add(getStrikeOutAreas(document, pageNumber));
+        }
+        return areas;
+    }
+
+    /**
+     * Returns the areas covered by visible /StrikeOut annotations on one page: one box per
+     * quadrilateral in /QuadPoints, or the annotation /Rect when /QuadPoints is missing.
+     */
+    public static List<BoundingBox> getStrikeOutAreas(PDDocument document, int pageNumber) {
+        if (document == null) {
+            return Collections.emptyList();
+        }
+        try {
+            List<PDPage> pages = document.getPages();
+            if (pages == null || pageNumber < 0 || pageNumber >= pages.size()) {
+                return Collections.emptyList();
+            }
+            List<PDAnnotation> annotations = pages.get(pageNumber).getAnnotations();
+            if (annotations == null || annotations.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<BoundingBox> areas = new ArrayList<>();
+            for (PDAnnotation annotation : annotations) {
+                if (annotation == null || !ASAtom.STRIKE_OUT.equals(annotation.getSubtype())
+                        || !PDAnnotation.isVisibleAnnotation(annotation)) {
+                    continue;
+                }
+                List<BoundingBox> quads = quadPointAreas(annotation.getKey(ASAtom.QUADPOINTS), pageNumber);
+                if (!quads.isEmpty()) {
+                    areas.addAll(quads);
+                } else {
+                    double[] rect = annotation.getRect();
+                    if (rect != null && rect.length == 4) {
+                        areas.add(new BoundingBox(pageNumber, rect));
+                    }
+                }
+            }
+            return areas;
+        } catch (RuntimeException e) {
+            // A malformed annotation must not stop text extraction.
+            return Collections.emptyList();
+        }
+    }
+
+    private static List<BoundingBox> quadPointAreas(COSObject quadPoints, int pageNumber) {
+        if (quadPoints == null || quadPoints.getType() != COSObjType.COS_ARRAY) {
+            return Collections.emptyList();
+        }
+        int size = quadPoints.size();
+        List<BoundingBox> areas = new ArrayList<>();
+        for (int start = 0; start + 8 <= size; start += 8) {
+            double minX = Double.MAX_VALUE;
+            double minY = Double.MAX_VALUE;
+            double maxX = -Double.MAX_VALUE;
+            double maxY = -Double.MAX_VALUE;
+            boolean valid = true;
+            for (int i = 0; i < 8; i++) {
+                Double value = quadPoints.at(start + i).getReal();
+                if (value == null || value.isNaN() || value.isInfinite()) {
+                    valid = false;
+                    break;
+                }
+                if (i % 2 == 0) {
+                    minX = Math.min(minX, value);
+                    maxX = Math.max(maxX, value);
+                } else {
+                    minY = Math.min(minY, value);
+                    maxY = Math.max(maxY, value);
+                }
+            }
+            if (valid && maxX > minX && maxY > minY) {
+                areas.add(new BoundingBox(pageNumber, minX, minY, maxX, maxY));
+            }
+        }
+        return areas;
+    }
+
+    private static void markStrikeOutAnnotationText(List<IObject> pageContents, List<BoundingBox> strikeOutAreas) {
+        for (IObject content : pageContents) {
+            if (!(content instanceof TextChunk)) {
+                continue;
+            }
+            TextChunk textChunk = (TextChunk) content;
+            if (textChunk.isWhiteSpaceChunk() || textChunk.isEmpty() || textChunk.getIsStrikethroughText()) {
+                continue;
+            }
+            for (BoundingBox area : strikeOutAreas) {
+                if (isCoveredByStrikeOutArea(area, textChunk)) {
+                    textChunk.setIsStrikethroughText();
+                    break;
+                }
+            }
+        }
+    }
+
+    static boolean isCoveredByStrikeOutArea(BoundingBox area, TextChunk textChunk) {
+        double textWidth = textChunk.getWidth();
+        if (area == null || textWidth <= 0) {
+            return false;
+        }
+        double centerY = textChunk.getCenterY();
+        if (centerY < area.getBottomY() || centerY > area.getTopY()) {
+            return false;
+        }
+        double overlap = Math.min(textChunk.getRightX(), area.getRightX())
+            - Math.max(textChunk.getLeftX(), area.getLeftX());
+        return overlap / textWidth >= MIN_ANNOTATION_OVERLAP_RATIO;
     }
 
     /**

@@ -59,6 +59,43 @@ public class TextDecorationProcessorTest {
     }
 
     @Test
+    public void testStrikeOutAnnotationMarksOnlyCoveredWord() {
+        List<IObject> contents = new ArrayList<>();
+        TextChunk before = new TextChunk(new BoundingBox(0, 10.0, 100.0, 60.0, 120.0), "plain", 12, 100.0);
+        TextChunk struck = new TextChunk(new BoundingBox(0, 65.0, 100.0, 120.0, 120.0), "struck", 12, 100.0);
+        contents.add(before);
+        contents.add(struck);
+
+        // Annotation quad around the second word only; no line in the page content.
+        List<BoundingBox> areas = List.of(new BoundingBox(0, 64.0, 98.0, 121.0, 122.0));
+        TextDecorationProcessor.processStrikethroughAndUnderlinedText(contents, 0, true, areas);
+
+        Assertions.assertFalse(before.getIsStrikethroughText());
+        Assertions.assertTrue(struck.getIsStrikethroughText());
+    }
+
+    @Test
+    public void testStrikeOutAnnotationIgnoredWhenDetectionDisabled() {
+        List<IObject> contents = new ArrayList<>();
+        TextChunk struck = new TextChunk(new BoundingBox(0, 65.0, 100.0, 120.0, 120.0), "struck", 12, 100.0);
+        contents.add(struck);
+
+        TextDecorationProcessor.processStrikethroughAndUnderlinedText(contents, 0, false,
+            List.of(new BoundingBox(0, 64.0, 98.0, 121.0, 122.0)));
+
+        Assertions.assertFalse(struck.getIsStrikethroughText());
+    }
+
+    @Test
+    public void testStrikeOutAreaOnAnotherLineIgnored() {
+        TextChunk text = new TextChunk(new BoundingBox(0, 10.0, 100.0, 60.0, 120.0), "apple", 12, 100.0);
+        Assertions.assertFalse(TextDecorationProcessor.isCoveredByStrikeOutArea(
+            new BoundingBox(0, 10.0, 130.0, 60.0, 150.0), text));
+        Assertions.assertFalse(TextDecorationProcessor.isCoveredByStrikeOutArea(
+            new BoundingBox(0, 50.0, 100.0, 90.0, 120.0), text), "only 20% of the word is covered");
+    }
+
+    @Test
     public void testStrikethroughDetectedForSecondPage() {
         List<IObject> contents = new ArrayList<>();
 

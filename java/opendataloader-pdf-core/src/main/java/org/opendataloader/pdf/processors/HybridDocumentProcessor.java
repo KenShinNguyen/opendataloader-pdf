@@ -37,6 +37,7 @@ import org.opendataloader.pdf.hybrid.TriageLogger;
 import org.opendataloader.pdf.hybrid.TriageProcessor;
 import org.opendataloader.pdf.hybrid.TriageProcessor.TriageDecision;
 import org.opendataloader.pdf.hybrid.TriageProcessor.TriageResult;
+import org.verapdf.tools.StaticResources;
 import org.verapdf.wcag.algorithms.entities.IObject;
 import org.verapdf.wcag.algorithms.entities.SemanticTextNode;
 import org.verapdf.wcag.algorithms.entities.content.ImageChunk;
@@ -575,7 +576,11 @@ public class HybridDocumentProcessor {
         for (int pageNumber : pageNumbers) {
             try {
                 List<IObject> pageContents = workingContents.get(pageNumber);
-                TextDecorationProcessor.processStrikethroughAndUnderlinedText(pageContents, pageNumber, config.isDetectStrikethrough());
+                TextDecorationProcessor.processStrikethroughAndUnderlinedText(pageContents, pageNumber,
+                    config.isDetectStrikethrough(),
+                    config.isDetectStrikethrough()
+                        ? TextDecorationProcessor.getStrikeOutAreas(StaticResources.getDocument(), pageNumber)
+                        : Collections.emptyList());
                 pageContents = TableBorderProcessor.processTableBorders(pageContents, pageNumber);
                 pageContents = pageContents.stream()
                     .filter(x -> !(x instanceof LineChunk))
