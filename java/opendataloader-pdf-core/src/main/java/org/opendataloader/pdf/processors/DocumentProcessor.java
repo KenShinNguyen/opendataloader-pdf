@@ -324,6 +324,10 @@ public class DocumentProcessor {
         for (int i = 0; i < totalPages; i++) {
             pageArtifacts[i] = document.getArtifacts(i);
         }
+        // /StrikeOut annotations are read here for the same reason.
+        final List<List<BoundingBox>> strikeOutAreas = config.isDetectStrikethrough()
+            ? TextDecorationProcessor.collectStrikeOutAreas(pdDocument, totalPages)
+            : null;
 
         int parallelism = config.getThreads();
         ForkJoinPool pool = new ForkJoinPool(parallelism);
@@ -401,7 +405,9 @@ public class DocumentProcessor {
                     propagateState.run();
                     List<IObject> pageContents = contents.get(pageNumber);
                     if (structured) {
-                        TextDecorationProcessor.processStrikethroughAndUnderlinedText(pageContents, pageNumber, config.isDetectStrikethrough());
+                        TextDecorationProcessor.processStrikethroughAndUnderlinedText(pageContents, pageNumber,
+                            config.isDetectStrikethrough(),
+                            strikeOutAreas != null ? strikeOutAreas.get(pageNumber) : Collections.emptyList());
                         pageContents = TableBorderProcessor.processTableBorders(pageContents, pageNumber);
                         pageContents = pageContents.stream().filter(x -> !(x instanceof LineChunk)).collect(Collectors.toList());
                         pageContents = SpecialTableProcessor.detectSpecialTables(pageContents);

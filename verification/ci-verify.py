@@ -40,12 +40,9 @@ PDF_TABLES     = os.path.join(REPO_ROOT, "samples/pdf/issue-336-conto-economico-
 PDF_STRUCTURED = os.path.join(REPO_ROOT, "samples/pdf/pdfua-1-reference-suite-1-1/PDFUA-Ref-2-08_BookChapter.pdf")
 PDF_PASSWORD      = os.path.join(REPO_ROOT, "samples/pdf/password-protected.pdf")
 PDF_STRIKETHROUGH = os.path.join(REPO_ROOT, "samples/pdf/strikethrough.pdf")
-# strikethrough.pdf carries a /StrikeOut markup annotation, which the current
-# line-based detection does not see. Native annotation support is in progress
-# upstream (veraPDF isStrikethroughText property):
-# https://github.com/opendataloader-project/opendataloader-pdf-tasks/issues/348
-# Flip to False to re-enable the check once that lands.
-STRIKETHROUGH_KNOWN_ISSUE = True
+# strikethrough.pdf carries a /StrikeOut markup annotation (no line in the page
+# content); TextDecorationProcessor reads these annotations.
+STRIKETHROUGH_KNOWN_ISSUE = False
 PDF_INVALID_CHARS = os.path.join(REPO_ROOT, "samples/pdf/invalid-chars.pdf")
 PDF_SANITIZE      = os.path.join(REPO_ROOT, "samples/pdf/sanitize-target.pdf")
 PDF_SAFETY        = os.path.join(REPO_ROOT, "samples/pdf/safety-trigger.pdf")
