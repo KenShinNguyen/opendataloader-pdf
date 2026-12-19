@@ -32,6 +32,11 @@ public class MarkdownHTMLGenerator extends MarkdownGenerator {
     }
 
     @Override
+    protected boolean isInsidePipeTable() {
+        return false;
+    }
+
+    @Override
     protected void writeTable(TableBorder table) throws IOException {
         enterTable();
         markdownWriter.write(MarkdownSyntax.HTML_TABLE_TAG);

@@ -22,13 +22,15 @@ import org.verapdf.wcag.algorithms.entities.lists.ListItem;
 import org.verapdf.wcag.algorithms.entities.lists.PDFList;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorder;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderRow;
+import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderCell;
 
 import java.io.Closeable;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -164,18 +166,23 @@ public class TextGenerator implements Closeable {
 
     private void writeTable(TableBorder table, int indentLevel) throws IOException {
         String indent = indent(indentLevel);
-        for (TableBorderRow row : table.getRows()) {
-            String rowText = Arrays.stream(row.getCells())
-                .map(cell -> compactWhitespace(collectPlainText(cell.getContents())))
-                .filter(text -> !text.isEmpty())
-                .collect(Collectors.joining("\t"));
-            if (rowText.isEmpty()) {
-                continue;
-            }
+        TableBorderRow[] rows = table.getRows();
+        for (int r = 0; r < rows.length; r++) {
+            // Preserve the actual column positions, including empty and spanned slots.
+            String rowText = cellTexts(rows[r], r).collect(Collectors.joining("\t"));
             textWriter.write(indent);
             textWriter.write(rowText);
             textWriter.write(lineSeparator);
         }
+    }
+
+    private Stream<String> cellTexts(TableBorderRow row, int r) {
+        TableBorderCell[] cells = row.getCells();
+        return IntStream.range(0, cells.length).mapToObj(c -> {
+            TableBorderCell cell = cells[c];
+            return cell != null && cell.getRowNumber() == r && cell.getColNumber() == c
+                ? compactWhitespace(collectPlainText(cell.getContents())) : "";
+        });
     }
 
     private String collectPlainText(List<IObject> contents) {
@@ -213,12 +220,10 @@ public class TextGenerator implements Closeable {
                 .collect(Collectors.joining(" "));
         } else if (content instanceof TableBorder) {
             TableBorder table = (TableBorder) content;
-            return Arrays.stream(table.getRows())
-                .map(row -> Arrays.stream(row.getCells())
-                    .map(cell -> compactWhitespace(collectPlainText(cell.getContents())))
-                    .filter(text -> !text.isEmpty())
-                    .collect(Collectors.joining(" ")))
-                .filter(text -> !text.isEmpty())
+            TableBorderRow[] rows = table.getRows();
+            return IntStream.range(0, rows.length).boxed()
+                .flatMap(r -> cellTexts(rows[r], r))
+                .filter(value -> !value.isEmpty())
                 .collect(Collectors.joining(" "));
         }
         return "";

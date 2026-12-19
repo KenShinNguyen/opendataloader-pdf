@@ -45,7 +45,7 @@ key-differentiators: [benchmark #1 PDF parser, deterministic output, bounding bo
 
 > Before you start: run `java -version`. If not found, install JDK 11+ from [Adoptium](https://adoptium.net/).
 >
-> **No Java?** Each [GitHub release](https://github.com/opendataloader-project/opendataloader-pdf/releases) also has a native executable for Linux, macOS (Apple silicon) and Windows. Unpack the archive of the same version as your package, keep its files together, and set `OPENDATALOADER_PDF_NATIVE` to the `opendataloader-pdf` executable inside; the Python and Node.js packages then run it instead of Java. It also starts far faster (about 40 ms against 600 ms), which helps when you call `convert()` many times. The executables are not signed: if macOS refuses to open one downloaded with a browser, run `xattr -dr com.apple.quarantine <unpacked folder>`.
+> **Native or Java CLI?** Check the assets for your exact version in [this fork’s releases](https://github.com/KenShinNguyen/opendataloader-pdf/releases). If your OS and architecture are listed, unpack the matching native archive, keep its files together and point `OPENDATALOADER_PDF_NATIVE` to its executable. If no matching native build is listed (for example, Apple silicon in [v1.1.8](https://github.com/KenShinNguyen/opendataloader-pdf/releases/tag/v1.1.8)), use a supported JDK and the release’s Java ZIP instead; no native override is required.
 
 ```bash
 pip install -U opendataloader-pdf
