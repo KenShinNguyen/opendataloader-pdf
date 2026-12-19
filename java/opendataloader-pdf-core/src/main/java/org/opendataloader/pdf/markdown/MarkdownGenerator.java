@@ -1160,6 +1160,10 @@ public class MarkdownGenerator implements Closeable {
         }
     }
 
+    protected boolean isInsidePipeTable() {
+        return isInsideTable();
+    }
+
     protected boolean isInsideTable() {
         return tableNesting > 0;
     }
@@ -1202,6 +1206,9 @@ public class MarkdownGenerator implements Closeable {
         }
         String sanitized = value.replace("\u0000", "");
         sanitized = TAG_OPENING.matcher(sanitized).replaceAll(Matcher.quoteReplacement("\\<"));
+        if (isInsidePipeTable()) {
+            sanitized = sanitized.replace("|", "\\|");
+        }
         return resolveFootnoteMarkers(sanitized);
     }
 
