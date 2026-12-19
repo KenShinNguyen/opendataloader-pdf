@@ -16,6 +16,7 @@
 package org.opendataloader.pdf.cli;
 
 import org.apache.commons.cli.*;
+import org.opendataloader.pdf.processors.DocumentProcessor;
 import org.opendataloader.pdf.api.Config;
 import org.opendataloader.pdf.api.OpenDataLoaderPDF;
 import org.opendataloader.pdf.api.cli.CLIOptions;
@@ -27,7 +28,11 @@ import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainer
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.text.Normalizer;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -125,6 +130,16 @@ public class CLIMain {
             formatter.printHelp(HELP, options);
             return 2;
         }
+        // Every CLI input shares one output directory, even when it was inferred
+        // from the first argument. Check the whole batch before any file writes.
+        if (!config.isOutputStdout() && (arguments.length > 1 || new File(arguments[0]).isDirectory())) {
+            Map<String, File> inputsByBaseName = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            for (String argument : arguments) {
+                if (reportOutputCollision(new File(argument), inputsByBaseName)) {
+                    return 2;
+                }
+            }
+        }
         configureLogging(quiet);
         boolean hasFailure = false;
         try {
@@ -141,6 +156,50 @@ public class CLIMain {
             OpenDataLoaderPDF.shutdown();
         }
         return hasFailure ? 1 : 0;
+    }
+
+    private static boolean reportOutputCollision(File file, Map<String, File> inputsByBaseName) {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    if (reportOutputCollision(child, inputsByBaseName)) {
+                        return true;
+                    }
+                }
+            }
+        } else if (isPdfFile(file) && hasPdfHeader(file)) {
+            // Default Windows and macOS volumes treat names differing only by case as equal.
+            String name = file.getName();
+            String baseName = Normalizer.normalize(name.substring(0, name.length() - 4), Normalizer.Form.NFC);
+            // Uppercase the full string so sharp s expands to SS. The JDK does not expand capital sharp s.
+            String collisionKey = baseName.toUpperCase(Locale.ROOT).replace("\u1E9E", "SS");
+            File previous = inputsByBaseName.putIfAbsent(collisionKey, file);
+            if (previous != null && !isSameInput(previous, file)) {
+                System.out.println("Error: Output filename collision for '" + previous.getPath() + "' and '"
+                    + file.getPath() + "'. Both inputs would use the same output basename in the output directory.");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasPdfHeader(File file) {
+        try {
+            return DocumentProcessor.hasPdfHeader(file.toPath());
+        } catch (IOException unreadable) {
+            // Let normal processing report unreadable inputs using its existing exit behavior.
+            return false;
+        }
+    }
+
+    private static boolean isSameInput(File first, File second) {
+        try {
+            return Files.isSameFile(first.toPath(), second.toPath());
+        } catch (IOException unreadable) {
+            // Do not suppress a collision when the inputs cannot be confirmed to be identical.
+            return false;
+        }
     }
 
     private static void configureLogging(boolean quiet) {

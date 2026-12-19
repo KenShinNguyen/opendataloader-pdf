@@ -980,15 +980,17 @@ public class DocumentProcessor {
     private static final int MAGIC_NUMBER_SEARCH_WINDOW = 64 * 1024;
 
     private static void validatePdfMagicNumber(String pdfName) throws IOException {
-        Path path = Path.of(pdfName);
-        byte[] head;
-        try (InputStream in = Files.newInputStream(path)) {
-            head = in.readNBytes(MAGIC_NUMBER_SEARCH_WINDOW);
-        }
-        byte[] marker = "%PDF-".getBytes(StandardCharsets.US_ASCII);
-        if (indexOfBytes(head, marker) < 0) {
+        if (!hasPdfHeader(Path.of(pdfName))) {
             throw new InvalidPdfFileException(
                 "'" + displayName(pdfName) + "' is not a valid PDF file (missing %PDF- header).");
+        }
+    }
+
+    /** Shares the conversion header criterion with the batch output preflight. */
+    public static boolean hasPdfHeader(Path path) throws IOException {
+        try (InputStream in = Files.newInputStream(path)) {
+            byte[] head = in.readNBytes(MAGIC_NUMBER_SEARCH_WINDOW);
+            return indexOfBytes(head, "%PDF-".getBytes(StandardCharsets.US_ASCII)) >= 0;
         }
     }
 
