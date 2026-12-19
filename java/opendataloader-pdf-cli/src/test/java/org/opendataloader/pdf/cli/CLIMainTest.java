@@ -46,6 +46,24 @@ class CLIMainTest {
     Path tempDir;
 
     @Test
+    void htmlUsesValidPdfLanguageAndEscapedTitleAndRespectsSanitize() throws IOException {
+        Path file = tempDir.resolve("book.pdf");
+        try (PDDocument doc = new PDDocument()) {
+            doc.addPage(new PDPage());
+            doc.getDocumentCatalog().setLanguage("vi-VN");
+            doc.getDocumentInformation().setTitle("Team <A> & B");
+            doc.save(file.toFile());
+        }
+        Path out = tempDir.resolve("html");
+        assertEquals(0, CLIMain.run(new String[]{"-f", "html", "-o", out.toString(), file.toString()}));
+        String html = Files.readString(out.resolve("book.html"));
+        assertTrue(html.contains("<html lang=\"vi-VN\">"));
+        assertTrue(html.contains("<title>Team &lt;A&gt; &amp; B</title>"));
+        assertEquals(0, CLIMain.run(new String[]{"--sanitize", "-f", "html", "-o", out.toString(), file.toString()}));
+        assertTrue(Files.readString(out.resolve("book.html")).contains("<title>book.pdf</title>"));
+    }
+
+    @Test
     void testDuplicateOutputNamesRejectFileArgumentsBeforeAnyConversion() throws IOException {
         Path first = writeTextPdf("spring/report.pdf", "Spring report has twelve completed orders.");
         Path second = writeTextPdf("autumn/report.pdf", "Autumn report has eight completed orders.");

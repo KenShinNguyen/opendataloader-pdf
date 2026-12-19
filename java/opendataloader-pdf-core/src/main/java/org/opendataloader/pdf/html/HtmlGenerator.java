@@ -34,6 +34,15 @@ import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorder;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderCell;
 import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainers;
 
+import org.verapdf.as.ASAtom;
+import org.verapdf.cos.COSDictionary;
+import org.verapdf.cos.COSObjType;
+import org.verapdf.cos.COSObject;
+import org.verapdf.gf.model.impl.cos.GFCosInfo;
+import org.verapdf.tools.StaticResources;
+import java.util.IllformedLocaleException;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import java.io.Closeable;
 import java.io.File;
 import java.io.FileWriter;
@@ -54,6 +63,34 @@ public class HtmlGenerator implements Closeable {
 
     /** Logger for this class. */
     protected static final Logger LOGGER = Logger.getLogger(HtmlGenerator.class.getCanonicalName());
+
+    /** The language tag of a document whose language is not known (BCP 47, "undetermined"). */
+    private static final String UNDETERMINED_LANGUAGE = "und";
+    /**
+     * A language tag that starts with a language subtag of two or three letters (ISO 639). The syntax of
+     * BCP 47 also allows language subtags of four to eight letters, but none are registered, so a value
+     * such as {@code English} is a name, not a language tag.
+     */
+    private static final Pattern LANGUAGE_TAG_START = Pattern.compile("[A-Za-z]{2,3}(-.*)?");
+    /**
+     * Characters that a title cannot show: bidirectional controls, which can make a browser tab show
+     * a reversed name, soft hyphens, the combining grapheme joiner, zero width spaces, invisible operators,
+     * interlinear annotation characters, and noncharacters. Other format characters stay, because scripts
+     * and emoji need them.
+     */
+    private static final Pattern TITLE_INVISIBLE_CHARACTERS = Pattern.compile("[\\u00AD\\u034F\\u061C\\u200B"
+        + "\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFEFF\\uFFF9-\\uFFFB"
+        + "\\uFDD0-\\uFDEF" + lastTwoCodePointsOfEachPlane() + "]");
+    /** Characters that are visible only with another character: marks and joiners. */
+    private static final Pattern TITLE_JOINING_CHARACTERS = Pattern.compile("[\\p{M}\\u200C\\u200D]");
+    /**
+     * Control characters and white space, also the Unicode space and separator characters such as
+     * U+00A0, which {@code \s} does not match: the title is one line.
+     */
+    private static final Pattern TITLE_SPACE = Pattern.compile("[\\p{Cc}\\p{Z}\\s]+");
+    // The fork has no string-level fail-closed sanitizer. With --sanitize, never
+    // expose a PDF metadata title that may contain unfiltered personal data.
+    private final boolean suppressMetadataTitle;
 
     /** Writer for the HTML output file. */
     protected final FileWriter htmlWriter;
@@ -97,6 +134,7 @@ public class HtmlGenerator implements Closeable {
      * @throws IOException if unable to create the output file
      */
     public HtmlGenerator(File inputPdf, Config config) throws IOException {
+        this.suppressMetadataTitle = config.getFilterConfig().isFilterSensitiveData();
         this.pdfFileName = inputPdf.getName();
         this.pdfFilePath = inputPdf.toPath().toAbsolutePath();
         this.htmlFileName = pdfFileName.substring(0, pdfFileName.length() - 3) + "html";
@@ -117,8 +155,8 @@ public class HtmlGenerator implements Closeable {
     public void writeToHtml(List<List<IObject>> contents) {
         try {
             htmlWriter.write("<!DOCTYPE html>\n");
-            htmlWriter.write("<html lang=\"und\">\n<head>\n<meta charset=\"utf-8\">\n");
-            htmlWriter.write("<title>" + escapeHtmlText(pdfFileName) + "</title>\n");
+            htmlWriter.write("<html lang=\"" + escapeHtmlAttribute(getDocumentLanguage()) + "\">\n<head>\n<meta charset=\"utf-8\">\n");
+            htmlWriter.write("<title>" + escapeHtmlText(getDocumentTitle()) + "</title>\n");
             htmlWriter.write("</head>\n<body>\n");
 
             for (int pageNumber = 0; pageNumber < StaticContainers.getDocument().getNumberOfPages(); pageNumber++) {
@@ -135,6 +173,70 @@ public class HtmlGenerator implements Closeable {
         } catch (Exception e) {
             LOGGER.log(Level.WARNING, "Unable to create html output: " + e.getMessage());
         }
+    }
+
+    /**
+     * Returns the language of the document, for the {@code lang} attribute of the {@code html} element.
+     * This is the {@code /Lang} of the document catalog. If the document has no {@code /Lang}, or the value
+     * is not a well-formed language tag (BCP 47) that starts with a language subtag of two or three letters,
+     * the language is {@code und} (undetermined).
+     *
+     * @return the language tag, never {@code null}
+     */
+    protected String getDocumentLanguage() {
+        try {
+            String language = StaticResources.getDocument().getCatalog().getStringKey(ASAtom.LANG);
+            if (language != null && !language.isBlank()) {
+                language = language.strip();
+                new Locale.Builder().setLanguageTag(language);
+                if (LANGUAGE_TAG_START.matcher(language).matches()) {
+                    return language;
+                }
+            }
+        } catch (IllformedLocaleException e) {
+            LOGGER.log(Level.FINE, "The language of the document is not a well-formed language tag");
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "Unable to read the language of the document: " + e.getMessage());
+        }
+        return UNDETERMINED_LANGUAGE;
+    }
+
+    /** Use one safe, readable metadata title, or the same filename fallback as before. */
+    private String getDocumentTitle() {
+        String title = suppressMetadataTitle ? "" : readTitle();
+        return title.isEmpty() ? pdfFileName : title;
+    }
+
+    private static String readTitle() {
+        try {
+            COSObject object = StaticResources.getDocument().getDocument().getTrailer().getKey(ASAtom.INFO);
+            GFCosInfo info = new GFCosInfo((COSDictionary)
+                (object != null && object.getType() == COSObjType.COS_DICT
+                    ? object.getDirectBase() : COSDictionary.construct().get()));
+            String title = cleanTitle(info.getTitle());
+            return title.isEmpty() ? cleanTitle(info.getXMPTitle()) : title;
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "Unable to read the title of the document: " + e.getMessage());
+            return "";
+        }
+    }
+
+    /** The noncharacters U+FFFE and U+FFFF of each of the 17 planes, as a part of a character class. */
+    private static String lastTwoCodePointsOfEachPlane() {
+        StringBuilder characters = new StringBuilder();
+        for (int plane = 0; plane <= 16; plane++) {
+            characters.append(String.format("\\x{%X}-\\x{%X}", plane * 0x10000 + 0xFFFE, plane * 0x10000 + 0xFFFF));
+        }
+        return characters.toString();
+    }
+
+    private static String cleanTitle(String title) {
+        return title == null ? "" : oneLineTitle(TITLE_INVISIBLE_CHARACTERS.matcher(title).replaceAll(""));
+    }
+
+    private static String oneLineTitle(String title) {
+        String line = TITLE_SPACE.matcher(title).replaceAll(" ").strip();
+        return TITLE_JOINING_CHARACTERS.matcher(line).replaceAll("").isBlank() ? "" : line;
     }
 
     /**
