@@ -223,15 +223,48 @@ public class GeneratorUtils {
      * {@link OutputType#TXT} render here.
      */
     private static void getTextFromLineForPlainText(TextLine line, StringBuilder stringBuilder) {
-        boolean first = true;
+        TextChunk previous = null;
         for (TextChunk chunk : line.getTextChunks()) {
             String value = chunk.getValue();
-            if (!first && needsChunkSeparator(stringBuilder, value)) {
+            if (needsChunkSeparator(stringBuilder, value, previous, chunk)) {
                 stringBuilder.append(' ');
             }
             stringBuilder.append(value);
-            first = false;
+            previous = chunk;
         }
+    }
+
+    /**
+     * PDF kerning can split a word between two text runs. A gap of a few
+     * hundredths of an em can even be negative. Require matching typography,
+     * a known word and an implausible split before overriding normal spacing.
+     */
+    public static boolean needsChunkSeparator(StringBuilder text, String value, TextChunk previous, TextChunk current) {
+        if (previous == null || !needsChunkSeparator(text, value)) {
+            return false;
+        }
+        String leftValue = previous.getValue();
+        if (leftValue.isEmpty() || !Character.isLetter(leftValue.charAt(leftValue.length() - 1))
+                || !Character.isLowerCase(value.charAt(0)) || !touchingRuns(previous, current)) {
+            return true;
+        }
+        String left = trailingLetters(leftValue, leftValue.length());
+        String right = leadingLetters(value);
+        // Preserve ambiguous phrases such as "a part" and "in to". Single
+        // glyphs on both sides can be a short kerned word such as "b" + "y".
+        return !isEnglishWord(left + right) || ((left.length() > 1 || right.length() > 1)
+                && isEnglishWord(left) && isEnglishWord(right));
+    }
+
+    /** Same horizontal font run with only a small positioning adjustment at the boundary. */
+    public static boolean touchingRuns(TextChunk left, TextChunk right) {
+        double size = left.getFontSize();
+        return size > 0 && left.getFontName() != null && left.getFontName().equals(right.getFontName())
+                && left.getSlantDegree() == 0 && right.getSlantDegree() == 0
+                && left.getTextEnd() > left.getTextStart() && right.getTextEnd() > right.getTextStart()
+                && Math.abs(size - right.getFontSize()) <= size * 0.01
+                && Math.abs(left.getBaseLine() - right.getBaseLine()) <= size * 0.02
+                && Math.abs(left.getTextEnd() - right.getTextStart()) <= size * 0.04;
     }
 
     /**
@@ -364,7 +397,8 @@ public class GeneratorUtils {
         if ((last == APOSTROPHE || last == RIGHT_SINGLE_QUOTATION_MARK) && continuesAsContraction(next)) {
             return;
         }
-        if (startsWithEmDash(next)) {
+        if (startsWithEmDash(next) || Character.isWhitespace(last)
+                || (next.length() > 0 && Character.isWhitespace(next.charAt(0)))) {
             return;
         }
         stringBuilder.append(' ');

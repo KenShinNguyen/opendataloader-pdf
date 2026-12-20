@@ -1207,11 +1207,7 @@ public class MarkdownGenerator implements Closeable {
             // Full NFKC would also change unrelated symbols such as ™.
             String value = chunk.getValue().replace("ﬁ", "fi").replace("ﬂ", "fl")
                     .replace("ﬀ", "ff").replace("ﬃ", "ffi").replace("ﬄ", "ffl");
-            // Matches the space the semantic layer inserts between chunks on a line that
-            // don't already carry one at the boundary (SemanticTextNode.getValue()'s own
-            // join) - without it, a line split into more than one chunk, e.g. by a font or
-            // color change, glued the two spans together.
-            if (!first && GeneratorUtils.needsChunkSeparator(stringBuilder, value)) {
+            if (GeneratorUtils.needsChunkSeparator(stringBuilder, value, previous, chunk)) {
                 stringBuilder.append(' ');
             }
             if (!first && isFootnoteMarker(chunk, previous)) {

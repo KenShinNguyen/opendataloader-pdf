@@ -80,6 +80,11 @@ class MarkdownQualityTest(unittest.TestCase):
         self.assertEqual(self.cli("in.md", "--toc-output", "in.md").returncode, 2)
         self.assertEqual((self.root / "in.md").read_text(), "# Title")
 
+    def test_reference_wrap_hyphens(self):
+        reference = "devel\u00ad\nopers and procure\u00ad\r\nment"
+        self.assertEqual(module["coverage"]("developers and procurement", reference), (1.0, []))
+        self.assertLess(module["coverage"]("devel opers and procure ment", reference)[0], 1.0)
+
     def test_reference_threshold(self):
         (self.root / "in.md").write_text("# Title", encoding="utf-8")
         (self.root / "ref.txt").write_text("Title content", encoding="utf-8")

@@ -4,6 +4,7 @@ import org.opendataloader.pdf.api.Config;
 import org.opendataloader.pdf.containers.StaticLayoutContainers;
 import org.opendataloader.pdf.entities.EnrichedImageChunk;
 import org.opendataloader.pdf.entities.SemanticFootnote;
+import org.opendataloader.pdf.utils.GeneratorUtils;
 import org.verapdf.as.ASAtom;
 import org.verapdf.gf.model.impl.sa.GFSANode;
 import org.verapdf.gf.model.impl.sa.structelems.GFSAL;
@@ -23,6 +24,7 @@ import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderCell;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderRow;
 import org.verapdf.wcag.algorithms.semanticalgorithms.consumers.TableChecker;
 import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainers;
+import org.verapdf.wcag.algorithms.semanticalgorithms.utils.TextChunkUtils;
 
 import java.util.*;
 
@@ -48,6 +50,7 @@ public class TaggedDocumentProcessor {
                 continue;
             }
             artifacts.set(pageNumber, TextLineProcessor.processTextLines(artifacts.get(pageNumber)));
+            restoreWrapHyphens(contents.get(pageNumber), artifacts.get(pageNumber));
         }
 
         HeaderFooterProcessor.processHeadersAndFooters(artifacts, true);
@@ -66,6 +69,59 @@ public class TaggedDocumentProcessor {
             contents.set(pageNumber, ParagraphProcessor.processParagraphs(pageContents));
         }
         return contents;
+    }
+
+    // A tagged PDF may mark a discretionary hyphen as an artifact outside
+    // its paragraph. Put it back at the measured line end so the normal
+    // dictionary-based line join can distinguish a wrap from a compound.
+    static void restoreWrapHyphens(List<IObject> page, List<IObject> artifacts) {
+        List<TextLine> hyphens = new ArrayList<>();
+        for (IObject artifact : artifacts) {
+            if (artifact instanceof TextLine && ((TextLine) artifact).getTextChunks().size() == 1
+                    && "-".equals(((TextLine) artifact).getValue())) {
+                hyphens.add((TextLine) artifact);
+            }
+        }
+        if (hyphens.isEmpty()) {
+            return;
+        }
+        for (IObject object : page) {
+            if (object instanceof SemanticTextNode) {
+                ((SemanticTextNode) object).getColumns().forEach(column ->
+                        restoreLineEnds(column.getLines(), hyphens, artifacts));
+            } else if (object instanceof PDFList) {
+                for (ListItem item : ((PDFList) object).getListItems()) {
+                    restoreLineEnds(item.getLines(), hyphens, artifacts);
+                }
+            }
+        }
+    }
+
+    private static void restoreLineEnds(List<TextLine> lines, List<TextLine> hyphens, List<IObject> artifacts) {
+        for (int i = 0; i + 1 < lines.size() && !hyphens.isEmpty(); i++) {
+            List<TextChunk> chunks = lines.get(i).getTextChunks();
+            String next = lines.get(i + 1).getValue();
+            if (chunks.isEmpty() || next.isEmpty() || !Character.isLowerCase(next.charAt(0))) {
+                continue;
+            }
+            TextChunk last = chunks.get(chunks.size() - 1);
+            String value = last.getValue();
+            if (value.isEmpty() || !Character.isLetter(value.charAt(value.length() - 1))) {
+                continue;
+            }
+            Iterator<TextLine> it = hyphens.iterator();
+            while (it.hasNext()) {
+                TextLine line = it.next();
+                TextChunk dash = line.getFirstTextChunk();
+                if (last.getSymbolEnds() != null && dash.getSymbolEnds() != null
+                        && GeneratorUtils.touchingRuns(last, dash)) {
+                    chunks.set(chunks.size() - 1, TextChunkUtils.unionTextChunks(last, dash));
+                    artifacts.removeIf(artifact -> artifact == line);
+                    it.remove();
+                    break;
+                }
+            }
+        }
     }
 
     private static List<List<IObject>> collectArtifacts(int totalPages) {
