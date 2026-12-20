@@ -104,7 +104,7 @@ final class MarkdownTableLayout {
         boolean nonempty = false;
         for (int c = 0; c < first.getNumberOfColumns(); c++) {
             String original = cellText(first.getCell(header, c));
-            if (!original.equals(cellText(next.getCell(0, c)))) {
+            if (original == null || !original.equals(cellText(next.getCell(0, c)))) {
                 return false;
             }
             nonempty |= !original.isEmpty();
@@ -115,6 +115,11 @@ final class MarkdownTableLayout {
     private static String cellText(TableBorderCell cell) {
         StringBuilder value = new StringBuilder();
         for (IObject item : cell.getContents()) {
+            // Equal text alone cannot establish that a picture, formula or
+            // nested list on the continuation page repeats the first header.
+            if (!(item instanceof SemanticTextNode)) {
+                return null;
+            }
             value.append(text(item)).append(' ');
         }
         return value.toString().trim().replaceAll("\\s+", " ");

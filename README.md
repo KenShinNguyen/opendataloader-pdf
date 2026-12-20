@@ -321,6 +321,30 @@ Enterprise-grade AI document analysis via [Hancom Data Loader](https://sdk.hanco
 
 Combine formats: `format="json,markdown"`
 
+### Keeping more PDF content in Markdown
+
+For a self-contained file, embed the images and include headers, footers and
+page numbers. Use the structure tree when the PDF has reliable tags.
+
+```python
+import opendataloader_pdf
+
+opendataloader_pdf.convert(
+    input_path="book.pdf",
+    format="markdown",
+    use_struct_tree=True,
+    include_header_footer=True,
+    image_output="embedded",
+    markdown_page_separator="<!-- Page %page-number% -->",
+)
+```
+
+For merged table cells, add `markdown_with_html=True` in a viewer that supports
+HTML. Embedded images increase file size and require a viewer that accepts data
+URIs. With `image_output="off"`, available figure descriptions still appear as
+text. A description cannot recover all the data in a chart. Scanned text may
+require OCR. Compare the result against the original before relying on it.
+
 ### Linked Markdown outline and quality checks
 
 From a source checkout, run the standalone checker after conversion with Python 3.

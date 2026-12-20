@@ -16,6 +16,17 @@
 package org.opendataloader.pdf.markdown;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.io.TempDir;
+import org.opendataloader.pdf.containers.StaticLayoutContainers;
+import org.opendataloader.pdf.entities.EnrichedImageChunk;
+import org.opendataloader.pdf.entities.SemanticPicture;
+import org.verapdf.wcag.algorithms.entities.content.ImageChunk;
+import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainers;
+import java.io.IOException;
+import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import org.verapdf.wcag.algorithms.entities.lists.ListItem;
 import org.verapdf.wcag.algorithms.entities.lists.PDFList;
@@ -40,6 +51,45 @@ import static org.junit.jupiter.api.Assertions.*;
  * - Levels < 1 are normalized to 1
  */
 public class MarkdownGeneratorTest {
+    @BeforeAll
+    static void initStaticContainers() {
+        StaticContainers.updateContainers(null);
+    }
+
+    @Test
+    void textOnlyOutputKeepsTaggedAltAndHybridDescriptions() throws IOException {
+        StringWriter out = new StringWriter();
+        MarkdownGenerator generator = new MarkdownGenerator(out, new Config());
+        BoundingBox box = new BoundingBox(0, 0, 0, 100, 100);
+        ImageChunk source = new ImageChunk(box);
+        source.setIndex(1);
+        generator.writeContents(List.of(new EnrichedImageChunk(source, "R&D [2025]"),
+                new SemanticPicture(box, 2, "Chi phí < 10%\nDoanh thu > 20%")), false);
+        assertEquals("R&D \\[2025\\]\n\nChi phí < 10% Doanh thu > 20%\n\n", out.toString());
+    }
+
+    @Test
+    void descriptionSurvivesMissingImageAndAppearsOnlyOnceWhenAvailable(@TempDir Path dir) throws IOException {
+        String previous = StaticLayoutContainers.getImagesDirectory();
+        Path images = Files.createDirectory(dir.resolve("assets"));
+        StaticLayoutContainers.setImagesDirectory(images.toString());
+        try {
+            Files.write(images.resolve("imageFile1.png"), new byte[]{1});
+            Config config = new Config();
+            config.setOutputFolder(dir.toString());
+            config.setGenerateMarkdown(true);
+            BoundingBox box = new BoundingBox(0, 0, 0, 100, 100);
+            try (MarkdownGenerator generator = new MarkdownGenerator(dir.resolve("report.pdf").toFile(), config)) {
+                generator.writeContents(List.of(new SemanticPicture(box, 1, "A&B [kg]"),
+                        new SemanticPicture(box, 2, "Missing chart: x < y")), false);
+            }
+            assertEquals("![A&B \\[kg\\]](<assets/imageFile1.png>)\n\nMissing chart: x < y\n\n",
+                    Files.readString(dir.resolve("report.md")));
+        } finally {
+            StaticLayoutContainers.setImagesDirectory(previous);
+        }
+    }
+
 
     /**
      * Tests that heading levels 1-6 produce the correct number of # symbols.
