@@ -592,7 +592,12 @@ public class MarkdownGenerator implements Closeable {
 
     protected void writeHeaderOrFooter(SemanticHeaderOrFooter headerOrFooter) throws IOException {
         for (IObject content : headerOrFooter.getContents()) {
-            if (isSupportedContent(content)) {
+            // Tagged PDF artifacts remain raw lines. Only the untagged
+            // pipeline groups them into semantic paragraphs.
+            if (content instanceof TextLine) {
+                writeSingleLine((TextLine) content);
+                writeContentsSeparator();
+            } else if (isSupportedContent(content)) {
                 write(content);
                 writeContentsSeparator();
             }

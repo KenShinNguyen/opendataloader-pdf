@@ -34,6 +34,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.opendataloader.pdf.api.Config;
 import org.verapdf.wcag.algorithms.entities.SemanticHeading;
+import org.verapdf.wcag.algorithms.entities.SemanticHeaderOrFooter;
+import org.verapdf.wcag.algorithms.entities.enums.SemanticType;
 import org.verapdf.wcag.algorithms.entities.SemanticParagraph;
 import org.verapdf.wcag.algorithms.entities.content.TextChunk;
 import org.verapdf.wcag.algorithms.entities.geometry.BoundingBox;
@@ -54,6 +56,22 @@ public class MarkdownGeneratorTest {
     @BeforeAll
     static void initStaticContainers() {
         StaticContainers.updateContainers(null);
+    }
+
+    @Test
+    void taggedPageFurniturePreservesRawLinesOnlyWhenRequested() throws IOException {
+        SemanticHeaderOrFooter header = new SemanticHeaderOrFooter(SemanticType.HEADER);
+        header.addContents(List.of(line("Báo cáo 2025", "Body", 110)));
+        SemanticHeaderOrFooter footer = new SemanticHeaderOrFooter(SemanticType.FOOTER);
+        footer.addContents(List.of(line("Trang 2", "Body", 10)));
+        Config config = new Config();
+        StringWriter out = new StringWriter();
+        new MarkdownGenerator(out, config).writeContents(List.of(header, footer), false);
+        assertEquals("", out.toString());
+
+        config.setIncludeHeaderFooter(true);
+        new MarkdownGenerator(out, config).writeContents(List.of(header, footer), false);
+        assertEquals("Báo cáo 2025\n\n\n\nTrang 2\n\n\n\n", out.toString());
     }
 
     @Test
