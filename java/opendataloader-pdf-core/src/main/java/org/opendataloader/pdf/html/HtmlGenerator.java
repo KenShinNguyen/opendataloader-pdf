@@ -49,6 +49,7 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -636,10 +637,12 @@ public class HtmlGenerator implements Closeable {
     }
 
     public static void getTextFromLineForHTML(TextLine line, StringBuilder stringBuilder) {
-        TextChunk previous = null;
-        for (TextChunk chunk : line.getTextChunks()) {
+        List<TextChunk> chunks = line.getTextChunks();
+        BitSet joined = GeneratorUtils.wordContinuations(chunks);
+        for (int i = 0; i < chunks.size(); i++) {
+            TextChunk chunk = chunks.get(i);
             String value = chunk.getValue();
-            if (GeneratorUtils.needsChunkSeparator(stringBuilder, value, previous, chunk)) {
+            if (i > 0 && !joined.get(i) && GeneratorUtils.needsChunkSeparator(stringBuilder, value)) {
                 stringBuilder.append(' ');
             }
             String style = getTextStyle(chunk);
@@ -651,7 +654,6 @@ public class HtmlGenerator implements Closeable {
             } else {
                 stringBuilder.append(escapeHtmlText(value));
             }
-            previous = chunk;
         }
     }
 

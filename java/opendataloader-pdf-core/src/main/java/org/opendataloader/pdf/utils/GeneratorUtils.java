@@ -15,6 +15,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -223,37 +224,63 @@ public class GeneratorUtils {
      * {@link OutputType#TXT} render here.
      */
     private static void getTextFromLineForPlainText(TextLine line, StringBuilder stringBuilder) {
-        TextChunk previous = null;
-        for (TextChunk chunk : line.getTextChunks()) {
+        List<TextChunk> chunks = line.getTextChunks();
+        BitSet joined = wordContinuations(chunks);
+        for (int i = 0; i < chunks.size(); i++) {
+            TextChunk chunk = chunks.get(i);
             String value = chunk.getValue();
-            if (needsChunkSeparator(stringBuilder, value, previous, chunk)) {
+            if (i > 0 && !joined.get(i) && needsChunkSeparator(stringBuilder, value)) {
                 stringBuilder.append(' ');
             }
             stringBuilder.append(value);
-            previous = chunk;
         }
     }
 
     /**
-     * PDF kerning can split a word between two text runs. A gap of a few
-     * hundredths of an em can even be negative. Require matching typography,
-     * a known word and an implausible split before overriding normal spacing.
+     * Mark boundaries inside a single word before inserting separators. Check
+     * the whole run, since "com" + "ple" + "tion" cannot be decided pairwise.
+     * A chunk can contain surrounding words, e.g. "PDF A" + "ssociation ...".
      */
-    public static boolean needsChunkSeparator(StringBuilder text, String value, TextChunk previous, TextChunk current) {
-        if (previous == null || !needsChunkSeparator(text, value)) {
-            return false;
+    public static BitSet wordContinuations(List<TextChunk> chunks) {
+        BitSet joined = new BitSet();
+        for (int i = 1; i < chunks.size(); i++) {
+            TextChunk previous = chunks.get(i - 1);
+            String value = previous.getValue();
+            if (value.isEmpty() || !Character.isLetter(value.charAt(value.length() - 1))
+                    || !continuesRun(previous, chunks.get(i))) {
+                continue;
+            }
+            String left = trailingLetters(value, value.length());
+            StringBuilder word = new StringBuilder(left);
+            int first = i;
+            String right;
+            do {
+                right = leadingLetters(chunks.get(i).getValue());
+                word.append(right);
+                if (right.length() != chunks.get(i).getValue().length() || i + 1 == chunks.size()
+                        || !continuesRun(chunks.get(i), chunks.get(i + 1))) {
+                    break;
+                }
+                i++;
+            } while (true);
+
+            // Avoid joining short ambiguous phrases ("a part", "in to").
+            // Longer fragments like "pre" and "fix" can both be dictionary
+            // entries, so require explicit space runs around the whole token.
+            boolean delimited = left.length() >= 3 && right.length() >= 3 && first >= 2 && i + 1 < chunks.size()
+                    && left.length() == value.length() && right.length() == chunks.get(i).getValue().length()
+                    && chunks.get(first - 2).isWhiteSpaceChunk() && chunks.get(i + 1).isWhiteSpaceChunk();
+            if (isEnglishWord(word.toString()) && (first != i || delimited
+                    || (left.length() == 1 && right.length() == 1) || !isEnglishWord(left) || !isEnglishWord(right))) {
+                joined.set(first, i + 1);
+            }
         }
-        String leftValue = previous.getValue();
-        if (leftValue.isEmpty() || !Character.isLetter(leftValue.charAt(leftValue.length() - 1))
-                || !Character.isLowerCase(value.charAt(0)) || !touchingRuns(previous, current)) {
-            return true;
-        }
-        String left = trailingLetters(leftValue, leftValue.length());
-        String right = leadingLetters(value);
-        // Preserve ambiguous phrases such as "a part" and "in to". Single
-        // glyphs on both sides can be a short kerned word such as "b" + "y".
-        return !isEnglishWord(left + right) || ((left.length() > 1 || right.length() > 1)
-                && isEnglishWord(left) && isEnglishWord(right));
+        return joined;
+    }
+
+    private static boolean continuesRun(TextChunk left, TextChunk right) {
+        return !right.getValue().isEmpty() && Character.isLowerCase(right.getValue().charAt(0))
+                && touchingRuns(left, right);
     }
 
     /** Same horizontal font run with only a small positioning adjustment at the boundary. */

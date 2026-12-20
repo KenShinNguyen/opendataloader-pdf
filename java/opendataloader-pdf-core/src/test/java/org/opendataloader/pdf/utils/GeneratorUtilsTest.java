@@ -71,6 +71,17 @@ class GeneratorUtilsTest {
     }
 
     @Test
+    void checksTheWholeWordAcrossMultipleTextRuns() {
+        TextLine line = new TextLine();
+        double x = 0;
+        for (String value : List.of("com", "ple", "tion", " ", "pre", "fix", " ", "ad", "ver", "sar", "ial")) {
+            line.add(run(value, x, 10, "Body"));
+            x += 20;
+        }
+        assertEquals("completion prefix adversarial", GeneratorUtils.getTextFromLines(List.of(line), OutputType.MD));
+    }
+
+    @Test
     void preservesGapsStyleChangesAndAmbiguousWordBoundaries() {
         assertJoinedText("a part", "a", run("part", 20, 10, "Body"));
         assertJoinedText("in to", "in", run("to", 20, 10, "Body"));
