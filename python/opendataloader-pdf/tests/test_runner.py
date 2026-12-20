@@ -327,3 +327,41 @@ def test_missing_java_mentions_native_option(monkeypatch, capsys, patched_jar):
         runner.run_jar(["report.pdf"], quiet=True)
 
     assert "OPENDATALOADER_PDF_NATIVE" in capsys.readouterr().err
+
+
+def test_windows_has_a_smaller_command_line_budget():
+    paths = ["annual report.pdf"] * 2000
+    assert runner._needs_args_file(paths, "win32")
+    assert not runner._needs_args_file(paths, "linux")
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
+def test_large_batch_uses_one_args_file(monkeypatch, patched_jar, platform):
+    monkeypatch.setattr(runner.sys, "platform", platform)
+    seen = {}
+    _capture_run(monkeypatch, seen)
+    args = [f"annual reports/report {i}.pdf" for i in range(5000)] + ["--format", "json"]
+
+    runner.run_jar(args, quiet=True)
+
+    assert seen["command"][-1].endswith(".jar")
+    assert seen["file_args"] == args
+    assert not os.path.exists(seen["env"][runner._ARGS_FILE_ENV])
+
+
+def test_large_native_batch_cleans_up_after_launch_failure(monkeypatch, native_exe):
+    monkeypatch.setattr(runner.sys, "platform", "linux")
+    args = ["ế" * 60 + ".pdf"] * 600
+    files = []
+
+    def fail(command, **kw):
+        assert command == [native_exe]
+        files.append(kw["env"][runner._ARGS_FILE_ENV])
+        with open(files[0], encoding="utf-8") as handle:
+            assert json.load(handle) == args
+        raise PermissionError("launch failed")
+
+    monkeypatch.setattr(runner.subprocess, "run", fail)
+    with pytest.raises(PermissionError, match="launch failed"):
+        runner.run_jar(args, quiet=True)
+    assert not os.path.exists(files[0])

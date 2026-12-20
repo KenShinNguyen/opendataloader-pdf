@@ -90,21 +90,27 @@ const UTF8_JVM_OPTIONS = [
 ];
 
 /**
- * Whether the arguments must bypass the Windows command line. The Windows
- * `java` launcher decodes its command line with the ANSI code page, so any
- * character outside it (most Vietnamese letters on a Western code page, all of
- * them on an East Asian one) reaches the JVM as '?'.
+ * Bypass command-line encoding and size limits for a single CLI run.
  *
  * @internal exported for tests
  */
 export function _needsArgsFile(args: string[], platform: string = process.platform): boolean {
-  // eslint-disable-next-line no-control-regex
-  return platform === 'win32' && args.some((arg) => /[^\x00-\x7f]/.test(arg));
+  if (platform === 'win32') {
+    // The Java launcher loses non-ASCII characters. Allow worst-case
+    // quoting and leave room for the launcher/JAR in 32,767 characters.
+    // eslint-disable-next-line no-control-regex
+    if (args.some((arg) => /[^\x00-\x7f]/.test(arg))) return true;
+    return args.reduce((size, arg) => size + 2 * arg.length + 3, 0) > 28 * 1024;
+  }
+
+  // Budget a terminator and 64-bit argv pointer per entry, with headroom
+  // for the environment and JVM flags on systems with a 128 KiB ARG_MAX.
+  return args.reduce((size, arg) => size + Buffer.byteLength(arg) + 9, 0) > 96 * 1024;
 }
 
 /**
- * Arguments and environment to start the JAR with. When an argument would not
- * survive the Windows command line, the arguments go to a temporary UTF-8 JSON
+ * Arguments and environment to start the JAR with. For large batches and
+ * non-ASCII arguments on Windows, the arguments go to a temporary UTF-8 JSON
  * file instead, the JAR is started with no arguments, and the file is named in
  * an environment variable: the JVM reads environment variables through the
  * wide-character API, so the path keeps every character even when the temp
@@ -121,18 +127,26 @@ function prepareJarArguments(
     os.tmpdir(),
     `opendataloader-args-${process.pid}-${randomBytes(6).toString('hex')}.json`,
   );
-  fs.writeFileSync(file, JSON.stringify(args), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-  return {
-    args: [],
-    env: { ...(env ?? process.env), [ARGS_FILE_ENV]: file },
-    cleanup: () => {
-      try {
-        fs.unlinkSync(file);
-      } catch {
-        // already gone
-      }
-    },
+  const cleanup = () => {
+    try {
+      fs.unlinkSync(file);
+    } catch {
+      // already gone
+    }
   };
+  // Only clean up files we created, including partial writes on a full disk.
+  const fd = fs.openSync(file, 'wx', 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, JSON.stringify(args), 'utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+  return { args: [], env: { ...(env ?? process.env), [ARGS_FILE_ENV]: file }, cleanup };
 }
 
 function executeJar(args: string[], executionOptions: JarExecutionOptions = {}): Promise<string> {
@@ -190,7 +204,13 @@ function executeJar(args: string[], executionOptions: JarExecutionOptions = {}):
     }
 
     const javaEnv = jarArgs.env;
-    const javaProcess = javaEnv ? spawn(command, commandArgs, { env: javaEnv }) : spawn(command, commandArgs);
+    let javaProcess;
+    try {
+      javaProcess = javaEnv ? spawn(command, commandArgs, { env: javaEnv }) : spawn(command, commandArgs);
+    } catch (err) {
+      jarArgs.cleanup();
+      return reject(err);
+    }
 
     let stdout = '';
     let stderr = '';

@@ -1,4 +1,5 @@
 /**
+ * Large batches bypass OS command-line limits on every platform.
  * Windows Unicode paths: the Windows `java` launcher decodes its command line
  * with the ANSI code page, so Vietnamese file names would reach the JVM as
  * '?'. Non-ASCII arguments must instead travel in a UTF-8 JSON file named by
@@ -29,7 +30,7 @@ function setPlatform(value: string) {
 }
 
 describe('_needsArgsFile', () => {
-  it('is needed only on Windows with a non-ASCII argument', () => {
+  it('uses a file for short non-ASCII arguments only on Windows', () => {
     expect(_needsArgsFile(['Báo cáo.pdf'], 'win32')).toBe(true);
     expect(_needsArgsFile(['report.pdf', '-o', 'out'], 'win32')).toBe(false);
     expect(_needsArgsFile(['Báo cáo.pdf'], 'linux')).toBe(false);
@@ -37,7 +38,7 @@ describe('_needsArgsFile', () => {
   });
 });
 
-describe('executeJar on Windows', () => {
+describe('executeJar argument transport', () => {
   afterEach(() => {
     setPlatform(originalPlatform);
     vi.clearAllMocks();
@@ -80,5 +81,44 @@ describe('executeJar on Windows', () => {
 
     const cmdArgs = spawnMock.mock.calls[0][1] as string[];
     expect(cmdArgs).toContain('report.pdf');
+  });
+
+  it('uses the smaller Windows command-line budget for ASCII paths', () => {
+    const paths = Array(2000).fill('annual report.pdf');
+    expect(_needsArgsFile(paths, 'win32')).toBe(true);
+    expect(_needsArgsFile(paths, 'linux')).toBe(false);
+  });
+
+  it.each(['win32', 'linux', 'darwin'])('preserves the batch and options on %s', async (platform) => {
+    setPlatform(platform);
+    const paths = Array.from({ length: 5000 }, (_, i) => `annual reports/report ${i}.pdf`);
+    const proc = new FakeProcess();
+    const spawnMock = vi.mocked(spawn);
+    let file = '';
+    spawnMock.mockImplementation((_cmd, args, opts) => {
+      file = opts.env!.OPENDATALOADER_PDF_ARGS_FILE!;
+      expect(args.at(-1)).toMatch(/\.jar$/);
+      expect(JSON.parse(realFs.readFileSync(file, 'utf8'))).toEqual([...paths, '--format', 'json']);
+      queueMicrotask(() => proc.emit('close', 0));
+      return proc as ReturnType<typeof spawn>;
+    });
+
+    await convert(paths, { format: 'json' });
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    expect(() => realFs.statSync(file)).toThrow();
+  });
+
+  it('counts UTF-8 bytes and cleans up if spawn throws synchronously', async () => {
+    setPlatform('linux');
+    const paths = Array(600).fill('ế'.repeat(60) + '.pdf');
+    let file = '';
+    vi.mocked(spawn).mockImplementation((_cmd, _args, opts) => {
+      file = opts.env!.OPENDATALOADER_PDF_ARGS_FILE!;
+      expect(JSON.parse(realFs.readFileSync(file, 'utf8'))).toEqual(paths);
+      throw new Error('launch failed');
+    });
+
+    await expect(convert(paths)).rejects.toThrow('launch failed');
+    expect(() => realFs.statSync(file)).toThrow();
   });
 });

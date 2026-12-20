@@ -62,6 +62,8 @@ opendataloader_pdf.convert(
 )
 ```
 
+For large batches, the Python and Node.js SDKs automatically pass the paths and options to the converter in a temporary UTF-8 file to avoid operating system command-line limits. The SDK removes the file after the process exits. Make sure your temporary directory is writable.
+
 ![OpenDataLoader PDF layout analysis — headings, tables, images detected with bounding boxes](https://raw.githubusercontent.com/opendataloader-project/opendataloader-pdf/main/samples/image/example_annotated_pdf.png)
 
 *Annotated PDF output — each element (heading, paragraph, table, image) detected with bounding boxes and semantic type.*
