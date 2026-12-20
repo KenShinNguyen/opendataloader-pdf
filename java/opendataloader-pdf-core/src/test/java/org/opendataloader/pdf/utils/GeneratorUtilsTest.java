@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.verapdf.wcag.algorithms.entities.content.TextChunk;
 import org.verapdf.wcag.algorithms.entities.content.TextLine;
+import org.verapdf.wcag.algorithms.entities.geometry.BoundingBox;
 import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainers;
 
 import java.util.List;
@@ -47,6 +48,56 @@ class GeneratorUtilsTest {
     static void initStaticContainers() {
         StaticContainers.updateContainers(null);
         StaticContainers.setKeepLineBreaks(false);
+    }
+
+    private static TextChunk run(String value, double x, double baseline, String font) {
+        return new TextChunk(new BoundingBox(0, x, baseline, x + 20, baseline + 10),
+                value, font, 10, 400, 0, baseline, new double[]{0}, null, 0);
+    }
+
+    private static void assertJoinedText(String expected, String left, TextChunk right) {
+        TextLine line = new TextLine(run(left, 0, 10, "Body"));
+        line.add(right);
+        for (OutputType type : List.of(OutputType.MD, OutputType.HTML, OutputType.TXT, OutputType.JSON)) {
+            assertEquals(expected, GeneratorUtils.getTextFromLines(List.of(line), type), type.name());
+        }
+    }
+
+    @Test
+    void repairsKerningSplitsWithinWords() {
+        assertJoinedText("PDF Association", "PDF A", run("ssociation", 20.23, 10, "Body"));
+        assertJoinedText("Association", "Associa", run("tion", 19.85, 10, "Body"));
+        assertJoinedText("by PDF", "b", run("y PDF", 19.96, 10, "Body"));
+    }
+
+    @Test
+    void checksTheWholeWordAcrossMultipleTextRuns() {
+        TextLine line = new TextLine();
+        double x = 0;
+        for (String value : List.of("com", "ple", "tion", " ", "pre", "fix", " ", "ad", "ver", "sar", "ial")) {
+            line.add(run(value, x, 10, "Body"));
+            x += 20;
+        }
+        assertEquals("completion prefix adversarial", GeneratorUtils.getTextFromLines(List.of(line), OutputType.MD));
+    }
+
+    @Test
+    void preservesGapsStyleChangesAndAmbiguousWordBoundaries() {
+        assertJoinedText("a part", "a", run("part", 20, 10, "Body"));
+        assertJoinedText("in to", "in", run("to", 20, 10, "Body"));
+        assertJoinedText("b y", "b ", run("y", 20, 10, "Body"));
+        assertJoinedText("b y", "b", run("y", 22, 10, "Body"));
+        assertJoinedText("b y", "b", run("y", 20, 15, "Body"));
+        assertJoinedText("b y", "b", run("y", 20, 10, "Italic"));
+        assertJoinedText("b y", "b", new TextChunk("y"));
+        assertJoinedText("Hà Nội", "Hà", run("Nội", 20, 10, "Body"));
+    }
+
+    @Test
+    void wrappedLinesDoNotDuplicateExistingSpaces() {
+        List<TextLine> lines = List.of(new TextLine(new TextChunk("PDF ")),
+                new TextLine(new TextChunk("text")), new TextLine(new TextChunk(" extraction")));
+        assertEquals("PDF text extraction", GeneratorUtils.getTextFromLines(lines, OutputType.MD));
     }
 
     @Test

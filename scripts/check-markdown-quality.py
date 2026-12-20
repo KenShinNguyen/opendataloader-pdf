@@ -235,7 +235,8 @@ def check(markdown, directory=None):
 def coverage(markdown, reference):
     def words(text):
         text = text.translate({0xFB00: "ff", 0xFB01: "fi", 0xFB02: "fl", 0xFB03: "ffi", 0xFB04: "ffl"})
-        text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)
+        # pdftotext can retain a discretionary hyphen at a wrapped word.
+        text = re.sub(r"(?<=\w)[-\u00ad]\r?\n(?=\w)", "", text)
         return re.findall(r"[^\W_]+", text.lower())
     lines = visible_lines(markdown)
     check_outline(lines, lambda *_: None)

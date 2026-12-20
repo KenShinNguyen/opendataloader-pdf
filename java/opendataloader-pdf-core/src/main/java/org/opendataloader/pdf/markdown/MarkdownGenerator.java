@@ -40,6 +40,7 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -1200,21 +1201,19 @@ public class MarkdownGenerator implements Closeable {
     }
 
     public static void getTextFromLineForMarkdown(TextLine line, StringBuilder stringBuilder) {
-        boolean first = true;
         TextChunk previous = null;
-        for (TextChunk chunk : line.getTextChunks()) {
+        List<TextChunk> chunks = line.getTextChunks();
+        BitSet joined = GeneratorUtils.wordContinuations(chunks);
+        for (int i = 0; i < chunks.size(); i++) {
+            TextChunk chunk = chunks.get(i);
             // Expand presentation ligatures before dictionary-based line joins.
             // Full NFKC would also change unrelated symbols such as ™.
             String value = chunk.getValue().replace("ﬁ", "fi").replace("ﬂ", "fl")
                     .replace("ﬀ", "ff").replace("ﬃ", "ffi").replace("ﬄ", "ffl");
-            // Matches the space the semantic layer inserts between chunks on a line that
-            // don't already carry one at the boundary (SemanticTextNode.getValue()'s own
-            // join) - without it, a line split into more than one chunk, e.g. by a font or
-            // color change, glued the two spans together.
-            if (!first && GeneratorUtils.needsChunkSeparator(stringBuilder, value)) {
+            if (i > 0 && !joined.get(i) && GeneratorUtils.needsChunkSeparator(stringBuilder, value)) {
                 stringBuilder.append(' ');
             }
-            if (!first && isFootnoteMarker(chunk, previous)) {
+            if (i > 0 && isFootnoteMarker(chunk, previous)) {
                 while (stringBuilder.length() > 0 && stringBuilder.charAt(stringBuilder.length() - 1) == ' ') {
                     stringBuilder.setLength(stringBuilder.length() - 1);
                 }
@@ -1231,7 +1230,6 @@ public class MarkdownGenerator implements Closeable {
             if (chunk.getIsStrikethroughText()) {
                 stringBuilder.append(strikethroughTextMD);
             }
-            first = false;
             if (value != null && !value.isBlank()) {
                 previous = chunk;
             }
