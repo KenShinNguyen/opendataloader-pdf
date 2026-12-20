@@ -58,6 +58,35 @@ class Reference:
     text: str
     kind: str
     formula: bool
+    printed_page: int | None = None
+
+
+def strip_page_numbers(refs):
+    """Ignore one edge number only when it tracks the physical page across the book."""
+    candidates = []
+    offsets = Counter()
+    for page, ref in enumerate(refs, 1):
+        matches = []
+        lines = ref.text.splitlines(keepends=True)
+        if lines:
+            for start, line in [(0, lines[0]), (len(ref.text) - len(lines[-1]), lines[-1])]:
+                if len(line) > 120 or CURRENCY.search(line) or "%" in line:
+                    continue
+                for match in re.finditer(r"(?<!\S)\d{1,5}(?!\S)", line):
+                    if match.start() and line[:match.start()].strip() and line[match.end():].strip():
+                        continue
+                    delta = (start == 0, int(match[0]) - page)
+                    matches.append((delta, start + match.start(), start + match.end()))
+        candidates.append(matches)
+        offsets.update({delta for delta, _, _ in matches})
+
+    for page, (ref, matches) in enumerate(zip(refs, candidates), 1):
+        likely = {(delta, start, end) for delta, start, end in matches
+                  if offsets[delta] >= max(3, len(refs) * .25)}
+        if len(likely) == 1:
+            delta, start, end = likely.pop()
+            ref.printed_page = page + delta[1]
+            ref.text = ref.text[:start] + ref.text[end:]
 
 
 def inspect_page(page):

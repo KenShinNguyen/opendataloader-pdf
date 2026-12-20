@@ -17,7 +17,7 @@ from opendataloader_pdf import convert
 
 from ocr import Tesseract
 from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
-                     prefer_retry, split_pages, tokens)
+                     prefer_retry, split_pages, strip_page_numbers, tokens)
 
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
@@ -88,11 +88,14 @@ def ocr_page(engine, document, page_number, cache):
 def choose_pages(source, document, fast, cache, mode, engine):
     refs = {}
     reports = {}
-    for n, md in fast.items():
+    for n in fast:
         with closing(document[n - 1]) as page:
-            ref = inspect_page(page)
-        refs[n] = ref
-        reports[n] = {"page": n, "kind": ref.kind, "pass": "fast", **assess(ref, md)}
+            refs[n] = inspect_page(page)
+    strip_page_numbers(list(refs.values()))
+    for n, md in fast.items():
+        ref = refs[n]
+        reports[n] = {"page": n, "printed_page": ref.printed_page, "kind": ref.kind,
+                      "pass": "fast", **assess(ref, md)}
 
     retry = [n for n, item in reports.items() if RETRY.intersection(item["issues"])]
     if retry:

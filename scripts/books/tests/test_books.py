@@ -12,7 +12,7 @@ BOOKS = Path(__file__).resolve().parents[1]
 SAMPLES = BOOKS.parents[1] / "samples" / "pdf"
 sys.path.insert(0, str(BOOKS))
 import convert_books as books
-from quality import Reference, assess, prefer_retry, split_pages
+from quality import Reference, assess, prefer_retry, split_pages, strip_page_numbers
 
 
 class BookTests(unittest.TestCase):
@@ -30,6 +30,13 @@ class BookTests(unittest.TestCase):
         for text in ("", "<!-- PDF page 2 -->", "<!-- PDF page 1 -->\n<!-- PDF page 1 -->"):
             with self.assertRaises(ValueError):
                 split_pages(text, [1, 2])
+
+    def test_running_page_numbers_do_not_hide_financial_values(self):
+        refs = [Reference(f"Chapter {185 + i}\r\nTotal 185", "text", False) for i in range(5)]
+        strip_page_numbers(refs)
+        self.assertEqual([r.printed_page for r in refs], list(range(185, 190)))
+        self.assertEqual(assess(refs[0], "Total")["missing_numbers"], ["185"])
+        self.assertEqual(assess(refs[1], "Total 185")["missing_numbers"], [])
 
     def test_numeric_sign_repetition_currency_and_percent(self):
         ref = Reference("−$1,250.50 8.5% 8.5% €9", "text", False)
