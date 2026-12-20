@@ -38,6 +38,19 @@ class BookTests(unittest.TestCase):
         self.assertEqual(assess(refs[0], "Total")["missing_numbers"], ["185"])
         self.assertEqual(assess(refs[1], "Total 185")["missing_numbers"], [])
 
+    def test_restore_only_explicit_missing_dois_after_header_removal(self):
+        refs = [Reference(f"DOI: 10.4324/abc-{i} {185 + i}\r\nText", "text", False)
+                for i in range(3)]
+        refs[2].text = "DOI: unknown identifier 187\r\nText"
+        pages = {1: "Text", 2: "Text DOI: 10.4324/abc-1", 3: "Text"}
+        with patch.object(books, "inspect_page", side_effect=refs), patch.object(books, "extract") as retry:
+            reports = books.choose_pages(self.source, [Mock() for _ in refs], pages, self.root, "text", None)
+        retry.assert_not_called()
+        self.assertEqual(reports[0]["recovered_dois"], ["10.4324/abc-0"])
+        self.assertEqual(pages[1], "Text\n\nDOI: `10.4324/abc-0`")
+        self.assertEqual(pages[2].count("10.4324"), 1)
+        self.assertEqual(pages[3], "Text")
+
     def test_numeric_sign_repetition_currency_and_percent(self):
         ref = Reference("−$1,250.50 8.5% 8.5% €9", "text", False)
         result = assess(ref, "$1,250.50 8.5 8.5% 9")

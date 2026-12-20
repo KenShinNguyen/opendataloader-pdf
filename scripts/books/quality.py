@@ -23,6 +23,7 @@ GLYPH = re.compile(r"\ufffd|[\ue000-\uf8ff]|(?<=[^\W\d_])\?(?=[^\W\d_])")
 FORMULA = re.compile(r"[∑∏√∫∂∇≈≠≤≥∈∞±]|[₀-₉⁰¹²³⁴-⁹]|[a-zA-Z]\s*=\s*[\w(]")
 NUMBER = re.compile(r"(?<!\w)[+−-]?\d+(?:[.,]\d+)*(?:\s*%)?")
 CURRENCY = re.compile(r"[$€£¥₫₹]|(?<!\w)(?:USD|VND|EUR|GBP|JPY)(?!\w)")
+DOI_LINE = re.compile(r"DOI\s*:\s*(10\.\d{4,9}/[-._;()/:A-Z0-9]+)", re.I | re.ASCII)
 WORDS = re.compile(r"[^\W_]+")
 
 
@@ -87,6 +88,17 @@ def strip_page_numbers(refs):
             delta, start, end = likely.pop()
             ref.printed_page = page + delta[1]
             ref.text = ref.text[:start] + ref.text[end:]
+
+
+def recover_dois(ref, md):
+    """Recover explicit DOI lines that running header removal can discard."""
+    recovered = []
+    for line in ref.text.splitlines():
+        match = DOI_LINE.fullmatch(line.strip())
+        if match and match[1].casefold() not in md.casefold():
+            recovered.append(match[1])
+            md = (md + f"\n\nDOI: `{match[1]}`").strip()
+    return md, recovered
 
 
 def inspect_page(page):

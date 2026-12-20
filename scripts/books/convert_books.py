@@ -17,7 +17,7 @@ from opendataloader_pdf import convert
 
 from ocr import Tesseract
 from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
-                     prefer_retry, split_pages, strip_page_numbers, tokens)
+                     prefer_retry, recover_dois, split_pages, strip_page_numbers, tokens)
 
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
@@ -94,8 +94,10 @@ def choose_pages(source, document, fast, cache, mode, engine):
     strip_page_numbers(list(refs.values()))
     for n, md in fast.items():
         ref = refs[n]
+        fast[n], recovered = recover_dois(ref, md)
         reports[n] = {"page": n, "printed_page": ref.printed_page, "kind": ref.kind,
-                      "pass": "fast", **assess(ref, md)}
+                      "recovered_dois": recovered,
+                      "pass": "fast", **assess(ref, fast[n])}
 
     retry = [n for n, item in reports.items() if RETRY.intersection(item["issues"])]
     if retry:
@@ -110,10 +112,12 @@ def choose_pages(source, document, fast, cache, mode, engine):
             item["initial_issues"] = item["issues"]
             item["retry"] = "failed" if n not in alternate else "kept-original"
             if n in alternate:
+                alternate[n], recovered = recover_dois(refs[n], alternate[n])
                 candidate = assess(refs[n], alternate[n])
                 if prefer_retry(item, candidate, fast[n], alternate[n]):
                     fast[n] = alternate[n]
                     item.update(candidate)
+                    item["recovered_dois"] = recovered
                     item["pass"] = "retry"
                     item["retry"] = "accepted"
 
@@ -140,7 +144,7 @@ def choose_pages(source, document, fast, cache, mode, engine):
         old = fast[n]
         if not tokens(plain(old)) or (scan and len(tokens(ocr)) > item["output_words"]):
             fast[n] = (old + "\n\n<!-- OCR -->\n\n" + ocr).strip()
-        elif prefer_retry(item, assess(refs[n], ocr), old, ocr):
+        elif not item["recovered_dois"] and prefer_retry(item, assess(refs[n], ocr), old, ocr):
             fast[n] = "<!-- OCR -->\n\n" + ocr
         else:
             item["ocr"] = "kept-original"
