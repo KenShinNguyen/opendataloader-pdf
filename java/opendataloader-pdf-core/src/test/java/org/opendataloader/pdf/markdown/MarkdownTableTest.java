@@ -19,6 +19,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.opendataloader.pdf.api.Config;
+import org.opendataloader.pdf.entities.SemanticFormula;
+import org.opendataloader.pdf.entities.SemanticPicture;
 import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainers;
 import org.verapdf.wcag.algorithms.entities.SemanticParagraph;
 import org.verapdf.wcag.algorithms.entities.content.TextChunk;
@@ -405,6 +407,27 @@ public class MarkdownTableTest {
             }
         }
         return new TableBorder(null, rows, 2, 3);
+    }
+
+    @Test
+    void continuationWithExtraFormulaIsNotARepeatedHeader() {
+        TableBorder first = grid(0);
+        TableBorder next = grid(0);
+        assertTrue(MarkdownTableLayout.repeatsHeader(first, next));
+        next.getCell(0, 1).addContentObject(new SemanticFormula(new BoundingBox(0, 0, 0, 100, 10), "x"));
+        assertFalse(MarkdownTableLayout.repeatsHeader(first, next));
+        assertFalse(MarkdownTableLayout.repeatsHeader(next, first));
+    }
+
+    @Test
+    void formulaAndMissingPictureDoNotSplitRowsOrColumns() throws IOException {
+        TableBorder table = grid(0);
+        BoundingBox box = new BoundingBox(0, 0, 0, 100, 10);
+        table.getCell(1, 0).addContentObject(new SemanticFormula(box, "|x|\r\n+ y"));
+        table.getCell(1, 1).addContentObject(new SemanticPicture(box, 7, "Vốn | Lãi"));
+        String[] lines = generateMarkdownTable(table).split("\n");
+        assertEquals(3, lines.length);
+        assertEquals("|1-0<br><br>$\\|x\\| + y$|1-1<br><br>Vốn \\| Lãi|1-2|", lines[2]);
     }
 
     @Test

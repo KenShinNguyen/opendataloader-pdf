@@ -62,6 +62,8 @@ opendataloader_pdf.convert(
 )
 ```
 
+For large batches, the Python and Node.js SDKs automatically pass the paths and options to the converter in a temporary UTF-8 file to avoid operating system command-line limits. The SDK removes the file after the process exits. Make sure your temporary directory is writable.
+
 ![OpenDataLoader PDF layout analysis — headings, tables, images detected with bounding boxes](https://raw.githubusercontent.com/opendataloader-project/opendataloader-pdf/main/samples/image/example_annotated_pdf.png)
 
 *Annotated PDF output — each element (heading, paragraph, table, image) detected with bounding boxes and semantic type.*
@@ -318,6 +320,30 @@ Enterprise-grade AI document analysis via [Hancom Data Loader](https://sdk.hanco
 | **Text** | Plain text extraction |
 
 Combine formats: `format="json,markdown"`
+
+### Keeping more PDF content in Markdown
+
+For a self-contained file, embed the images and include headers, footers and
+page numbers. Use the structure tree when the PDF has reliable tags.
+
+```python
+import opendataloader_pdf
+
+opendataloader_pdf.convert(
+    input_path="book.pdf",
+    format="markdown",
+    use_struct_tree=True,
+    include_header_footer=True,
+    image_output="embedded",
+    markdown_page_separator="<!-- Page %page-number% -->",
+)
+```
+
+For merged table cells, add `markdown_with_html=True` in a viewer that supports
+HTML. Embedded images increase file size and require a viewer that accepts data
+URIs. With `image_output="off"`, available figure descriptions still appear as
+text. A description cannot recover all the data in a chart. Scanned text may
+require OCR. Compare the result against the original before relying on it.
 
 ### Linked Markdown outline and quality checks
 

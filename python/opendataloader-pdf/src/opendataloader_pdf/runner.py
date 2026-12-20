@@ -65,15 +65,19 @@ def _java_env() -> Optional[Dict[str, str]]:
 
 
 def _needs_args_file(args: List[str], platform: Optional[str] = None) -> bool:
-    """Whether the arguments must bypass the Windows command line.
-
-    The Windows ``java`` launcher decodes its command line with the ANSI code
-    page, so any character outside it (most Vietnamese letters on a Western
-    code page, all of them on an East Asian one) reaches the JVM as '?'.
-    """
+    """Bypass command-line encoding and size limits for a single CLI run."""
     if platform is None:
         platform = sys.platform
-    return platform == "win32" and any(not arg.isascii() for arg in args)
+    if platform == "win32":
+        # The Java launcher loses non-ASCII characters. Allow worst-case
+        # quoting and leave room for the launcher/JAR in 32,767 characters.
+        return any(not arg.isascii() for arg in args) or sum(
+            2 * len(arg) + 3 for arg in args
+        ) > 28 * 1024
+
+    # Budget a terminator and 64-bit argv pointer per entry, with headroom
+    # for the environment and JVM flags on systems with a 128 KiB ARG_MAX.
+    return sum(len(os.fsencode(arg)) + 9 for arg in args) > 96 * 1024
 
 
 @contextlib.contextmanager
@@ -82,8 +86,8 @@ def _jar_arguments(
 ) -> Iterator[Tuple[List[str], Optional[Dict[str, str]]]]:
     """Yield the (command-line arguments, environment) to start the JAR with.
 
-    Usually that is ``args`` and ``env`` unchanged. When an argument would
-    not survive the Windows command line, the arguments go to a temporary
+    Usually that is ``args`` and ``env`` unchanged. For large batches and
+    non-ASCII arguments on Windows, the arguments go to a temporary
     UTF-8 JSON file instead, the JAR is started with no arguments, and the
     file is named in an environment variable: the JVM reads environment
     variables through the wide-character API, so its path keeps every

@@ -261,7 +261,10 @@ public class MarkdownGenerator implements Closeable {
             return false;
         }
         for (ListItem item : list.getListItems()) {
-            if (item.getLinesNumber() == 0 || !isFootnoteSized(item.getLines().get(0).getFontSize())
+            // The compact footnote writer only handles lines. Keep the normal
+            // list traversal for items containing sublists, pictures or tables.
+            if (!item.getContents().isEmpty() || item.getLinesNumber() == 0
+                    || !isFootnoteSized(item.getLines().get(0).getFontSize())
                     || !NOTE_PARAGRAPH.matcher(item.getLines().get(0).getValue().trim()).find()) {
                 return false;
             }
@@ -457,7 +460,8 @@ public class MarkdownGenerator implements Closeable {
         }
         return content instanceof SemanticTextNode || // Heading, Paragraph etc...
             content instanceof SemanticFormula ||
-            content instanceof SemanticPicture ||
+            (content instanceof SemanticPicture && (isImageSupported || ((SemanticPicture) content).hasDescription())) ||
+            (content instanceof EnrichedImageChunk && ((EnrichedImageChunk) content).hasDescription()) ||
             content instanceof TableBorder ||
             content instanceof PDFList ||
             content instanceof SemanticTOC ||
@@ -528,71 +532,43 @@ public class MarkdownGenerator implements Closeable {
         return sb.toString();
     }
 
-    protected void writeImage(ImageChunk image) {
-        try {
-            String absolutePath = String.format(MarkdownSyntax.IMAGE_FILE_NAME_FORMAT, StaticLayoutContainers.getImagesDirectory(), File.separator, image.getIndex(), imageFormat);
-            String relativePath = String.format(MarkdownSyntax.IMAGE_FILE_NAME_FORMAT, StaticLayoutContainers.getImagesDirectoryName(), "/", image.getIndex(), imageFormat);
-
-            if (ImagesUtils.isImageFileExists(absolutePath)) {
-                String imageSource;
-                if (embedImages) {
-                    File imageFile = new File(absolutePath);
-                    imageSource = Base64ImageUtils.toDataUri(imageFile, imageFormat);
-                    if (imageSource == null) {
-                        LOGGER.log(Level.WARNING, "Failed to convert image to Base64: {0}", absolutePath);
-                    }
-                } else {
-                    imageSource = formatMarkdownLinkDestination(relativePath);
-                }
-                if (imageSource != null) {
-                    // No "image N" fallback: PDF/UA forbids false alternatives,
-                    // and an empty Markdown alt lets screen readers skip the
-                    // image as a decorative element rather than reading a
-                    // meaningless synthetic label.
-                    String altText = (image instanceof EnrichedImageChunk && ((EnrichedImageChunk) image).hasDescription())
-                            ? ((EnrichedImageChunk) image).sanitizeDescription()
-                            : "";
-                    String imageString = String.format(MarkdownSyntax.IMAGE_FORMAT, getCorrectMarkdownString(altText), imageSource);
-                    markdownWriter.write(imageString);
-                }
-            }
-        } catch (IOException e) {
-            LOGGER.log(Level.WARNING, "Unable to write image for markdown output: " + e.getMessage());
-        }
+    protected void writeImage(ImageChunk image) throws IOException {
+        String description = image instanceof EnrichedImageChunk ? ((EnrichedImageChunk) image).getDescription() : "";
+        writeIllustration(image.getIndex(), description);
     }
 
-    /**
-     * Writes a SemanticPicture with its description as alt text.
-     *
-     * @param picture The picture to write
-     */
-    protected void writePicture(SemanticPicture picture) {
-        try {
-            String absolutePath = String.format(MarkdownSyntax.IMAGE_FILE_NAME_FORMAT, StaticLayoutContainers.getImagesDirectory(), File.separator, picture.getPictureIndex(), imageFormat);
-            String relativePath = String.format(MarkdownSyntax.IMAGE_FILE_NAME_FORMAT, StaticLayoutContainers.getImagesDirectoryName(), "/", picture.getPictureIndex(), imageFormat);
+    protected void writePicture(SemanticPicture picture) throws IOException {
+        writeIllustration(picture.getPictureIndex(), picture.getDescription());
+    }
 
-            if (ImagesUtils.isImageFileExists(absolutePath)) {
-                String imageSource;
-                if (embedImages) {
-                    File imageFile = new File(absolutePath);
-                    imageSource = Base64ImageUtils.toDataUri(imageFile, imageFormat);
-                    if (imageSource == null) {
-                        LOGGER.log(Level.WARNING, "Failed to convert image to Base64: {0}", absolutePath);
-                    }
-                } else {
-                    imageSource = formatMarkdownLinkDestination(relativePath);
-                }
-                if (imageSource != null) {
-                    String altText = picture.hasDescription()
-                            ? picture.sanitizeDescription()
-                            : "";
-                    String imageString = String.format(MarkdownSyntax.IMAGE_FORMAT, getCorrectMarkdownString(altText), imageSource);
-                    markdownWriter.write(imageString);
-                }
-            }
-        } catch (IOException e) {
-            LOGGER.log(Level.WARNING, "Unable to write picture for markdown output: " + e.getMessage());
+    private void writeIllustration(int index, String description) throws IOException {
+        // Preserve comparisons, units and punctuation in the original description.
+        // Escape Markdown delimiters instead of deleting them from the text.
+        String alt = description.replaceAll("\\R", " ").strip()
+                .replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]");
+        if (isInsideTable() && !isInsidePipeTable()) {
+            // Markdown backslash escapes have no effect inside raw HTML cells.
+            alt = alt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
         }
+        alt = getCorrectMarkdownString(alt);
+        String source = isImageSupported ? imageSource(index) : null;
+        // Tagged PDF /Alt and hybrid captions are still useful in text-only
+        // output, or when an image could not be extracted or embedded.
+        markdownWriter.write(source == null ? alt : String.format(MarkdownSyntax.IMAGE_FORMAT, alt, source));
+    }
+
+    private String imageSource(int index) {
+        String absolutePath = String.format(MarkdownSyntax.IMAGE_FILE_NAME_FORMAT,
+                StaticLayoutContainers.getImagesDirectory(), File.separator, index, imageFormat);
+        if (!ImagesUtils.isImageFileExists(absolutePath)) {
+            return null;
+        }
+        if (embedImages) {
+            return Base64ImageUtils.toDataUri(new File(absolutePath), imageFormat);
+        }
+        String relativePath = String.format(MarkdownSyntax.IMAGE_FILE_NAME_FORMAT,
+                StaticLayoutContainers.getImagesDirectoryName(), "/", index, imageFormat);
+        return formatMarkdownLinkDestination(relativePath);
     }
 
     /**
@@ -601,6 +577,12 @@ public class MarkdownGenerator implements Closeable {
      * @param formula The formula to write
      */
     protected void writeFormula(SemanticFormula formula) throws IOException {
+        if (isInsidePipeTable()) {
+            // A display block would split the row and detach subsequent cells.
+            String inline = formula.getLatex().replaceAll("\\R", " ");
+            markdownWriter.write("$" + getCorrectMarkdownString(inline) + "$");
+            return;
+        }
         markdownWriter.write(MarkdownSyntax.MATH_BLOCK_START);
         markdownWriter.write(MarkdownSyntax.LINE_BREAK);
         markdownWriter.write(formula.getLatex());
@@ -610,7 +592,12 @@ public class MarkdownGenerator implements Closeable {
 
     protected void writeHeaderOrFooter(SemanticHeaderOrFooter headerOrFooter) throws IOException {
         for (IObject content : headerOrFooter.getContents()) {
-            if (isSupportedContent(content)) {
+            // Tagged PDF artifacts remain raw lines. Only the untagged
+            // pipeline groups them into semantic paragraphs.
+            if (content instanceof TextLine) {
+                writeSingleLine((TextLine) content);
+                writeContentsSeparator();
+            } else if (isSupportedContent(content)) {
                 write(content);
                 writeContentsSeparator();
             }
