@@ -345,6 +345,17 @@ URIs. With `image_output="off"`, available figure descriptions still appear as
 text. A description cannot recover all the data in a chart. Scanned text may
 require OCR. Compare the result against the original before relying on it.
 
+### One-click batch conversion for Windows
+
+[Windows book converter and Vietnamese instructions](scripts/books/README.md) · [GitHub Actions builds](https://github.com/KenShinNguyen/opendataloader-pdf/actions/workflows/test-benchmark.yml)
+
+Download the **windows-books** artifact from a successful build and extract it.
+Place books in the **PDF** folder and double-click **Convert-Books.bat**.
+Choose **Text.bat** to omit images or **Full.bat** for structured JSON and all
+extracted images. The converter tracks pages, resumes completed passes, checks
+numbers and text against PDFium, and optionally runs local Tesseract OCR.
+The Windows bundle uses the wheel built from this checkout and requires no Docling.
+
 ### Linked Markdown outline and quality checks
 
 From a source checkout, run the standalone checker after conversion with Python 3.

@@ -1,0 +1,44 @@
+# Chuyển sách PDF sang Markdown trên Windows 10
+
+## Chạy lần đầu
+
+1. Cài [Python 3.12 x64](https://www.python.org/downloads/windows/) và [Java 21 x64](https://adoptium.net/temurin/releases/). Chọn thêm Python và Java vào PATH. Công cụ cần Python 3.10+ và Java 11+.
+2. Mở [GitHub Actions](https://github.com/KenShinNguyen/opendataloader-pdf/actions/workflows/test-benchmark.yml), chọn lần chạy xanh của nhánh chứa công cụ, đăng nhập GitHub và tải **windows-books** trong phần Artifacts. Giải nén toàn bộ vào thư mục riêng, ví dụ **D:\OneDrive\KINDLE**. Giữ các tệp chương trình và tệp .whl cùng nhau.
+3. Tạo thư mục **PDF** cạnh tệp .bat và chép sách vào đó. Có thể chia thành thư mục con. Nhấp đúp **Convert-Books.bat**. Lần đầu cần Internet để cài PDFium và Pillow. Thư viện được lưu trong %LOCALAPPDATA%\OpenDataLoaderBooks. Công cụ dùng bản OpenDataLoader đóng gói cùng chương trình.
+4. Mở **MARKDOWN** để lấy kết quả. Xem **LOGS\failed-pages.json** để biết các trang cần đối chiếu. Tệp gốc được giữ nguyên. Đóng chương trình trước khi chạy chế độ khác.
+
+| Tệp chạy | Kết quả cho mỗi sách |
+| --- | --- |
+| Text.bat | Markdown để dịch và báo cáo. Không tạo ảnh. Bảng dùng cú pháp Markdown. |
+| Convert-Books.bat | SMART mặc định. Giữ bảng HTML có ô gộp và ảnh được tham chiếu trong media. Các ảnh giống hệt dùng chung một tệp. Bỏ biểu tượng không có mô tả, tối đa 64 × 64 pixel, lặp từ ba tệp giống nhau. |
+| Full.bat | Giữ toàn bộ ảnh do trình trích xuất tạo, bảng HTML, structure.json và ảnh đối chiếu cho trang có cảnh báo công thức hoặc thứ tự bảng. |
+
+Ví dụ với **PDF\Thuế\Tài chính.pdf**, mở **MARKDOWN\Thuế\Tài chính\Tài chính.md**. Sao chép cả thư mục sách để giữ các liên kết ảnh. Để xem số trang gốc, tìm dấu `<!-- PDF page 3 -->` trong mã Markdown. Dùng trình đọc hỗ trợ HTML để xem bảng phức tạp.
+
+## OCR tùy chọn trên CPU
+
+Cài [Tesseract 5 cho Windows](https://tesseract-ocr.github.io/tessdoc/Installation.html) nếu có sách scan. Thêm dữ liệu tiếng Việt **vie** và tiếng Anh **eng** khi cài. Kiểm tra bằng `tesseract --list-langs`. Chương trình dò PATH và thư mục Tesseract-OCR trong Program Files hoặc LocalAppData. Mặc định dùng những ngôn ngữ có sẵn trong cặp vie và eng. Máy chỉ có eng sẽ không đọc tốt dấu tiếng Việt.
+
+Có thể chạy từ PowerShell trong thư mục chương trình để chỉ định kho sách, bắt buộc cả hai ngôn ngữ khi OCR hoặc tắt OCR.
+
+```powershell
+.\Convert-Books.bat --root "D:\OneDrive\KINDLE" --ocr vie+eng
+.\Text.bat --root "D:\OneDrive\KINDLE" --ocr off
+.\Full.bat --root "D:\OneDrive\KINDLE" --force
+```
+
+OCR chỉ chạy với trang nghi scan hoặc văn bản thiếu, ít khớp hay lỗi ký tự. Nếu thiếu bộ ngôn ngữ đã yêu cầu, trang cần OCR được đánh dấu **ocr-unavailable**. Sau khi cài ngôn ngữ, chạy lại. Không cần Docling, PyTorch, GPU hay dịch vụ AI. Sách được xử lý tại máy. Thư mục OneDrive vẫn đồng bộ theo thiết lập của Windows.
+
+## Đọc báo cáo và tiếp tục
+
+- Mỗi sách có **quality-report.json**. Trạng thái **review** yêu cầu đọc lại cảnh báo. **ok** chỉ có nghĩa là các phép kiểm tra không phát hiện lỗi. **document_checks** ghi các vấn đề về tiêu đề, ghi chú và ký tự theo dòng Markdown.
+- **pages** ghi loại trang, lượt trích xuất đã dùng, số từ, phần từ khớp với PDFium, các số có thể bị thiếu và cảnh báo. Phép đếm từ bỏ qua thứ tự. Khác biệt do đầu trang, chân trang hay cách ngắt từ có thể gây cảnh báo. Trình xử lý dùng cấu trúc được gắn thẻ nếu có, tự nhận diện tiêu đề và chú thích theo khả năng của OpenDataLoader, mặc định bỏ đầu và chân trang được nhận diện.
+- Trang có vấn đề về chữ hoặc số được thử lại bằng bố cục khác. Chỉ thay khi điểm đối chiếu tốt hơn mà không phát hiện mất thêm số, hình, bảng hay tiêu đề. Với FULL, **structure.json** lưu lần đầu. Nếu trang có **pass** bằng **retry**, xem thêm **retry\structure.json**. OCR bổ sung nằm trong Markdown.
+- Kiểm tra số âm, tiền tệ, thứ tự cột, chú thích và công thức trên PDF gốc. Tesseract có thể đọc sai, đặc biệt với nhiều cột. Phiên bản nhẹ không tự chuyển công thức ảnh sang LaTeX. Ảnh tham chiếu FULL giúp kiểm tra trực quan.
+- Lần chạy tiếp theo bỏ qua sách đã xuất còn nguyên nếu PDF, chế độ và ngôn ngữ OCR không đổi. Giữ **LOGS\.resume** khi bị ngắt để dùng lại lượt trích xuất hoàn chỉnh và từng trang OCR đã lưu. Nếu bị ngắt ngay trong lượt Java, lượt đó sẽ chạy lại. Dùng **--force** để làm lại.
+- Khi thay kết quả, thư mục cũ được lưu trong **LOGS\backups**. Nếu có bản dịch đã sửa, hãy giữ thêm bản sao riêng. Kiểm tra dung lượng trước khi chạy nhiều sách. Các báo cáo, ảnh và bản sao có thể chứa thông tin riêng tư.
+- **LOGS\conversion.log** ghi các lượt chạy. **LOGS\failed-pages.json** liệt kê cảnh báo trang và lỗi cả sách của lượt gần nhất. Sách khóa mật khẩu hoặc bị hỏng sẽ được ghi lỗi và chương trình tiếp tục với sách kế tiếp.
+
+## Chạy từ mã nguồn
+
+Để nhấp đúp trực tiếp trong bản clone cần thêm Maven và JDK. Với môi trường Python đã cài bản SDK của repo, cài `python -m pip install -r scripts/books/requirements.txt` rồi chạy `python scripts/books/convert_books.py --root "D:\OneDrive\KINDLE"`. Bộ kiểm thử dùng `python -m unittest discover -s scripts/books/tests -v`.

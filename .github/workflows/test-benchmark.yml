@@ -147,6 +147,21 @@ jobs:
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
+      - name: Assemble Windows book converter with this build's wheel
+        run: |
+          mkdir windows-books
+          cp scripts/books/*.bat scripts/books/*.py scripts/books/README.md scripts/books/requirements.txt windows-books/
+          cp scripts/check-markdown-quality.py python/opendataloader-pdf/dist/*.whl windows-books/
+          python -m pip install -r scripts/books/requirements.txt
+          python -m unittest discover -s scripts/books/tests -v
+
+      - name: Upload Windows book converter
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-books
+          path: windows-books/
+          retention-days: 90
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -205,6 +220,29 @@ jobs:
           if not txt.is_file() or txt.stat().st_size == 0:
               sys.exit(f"expected non-empty output, found: {list(out.glob('*'))}")
           print("ok:", txt.name.encode("unicode_escape").decode())
+
+      - name: Download Windows book converter
+        uses: actions/download-artifact@v7
+        with:
+          name: windows-books
+          path: windows-books
+
+      - name: Exercise the double-click launchers and skip an unchanged Unicode book
+        shell: pwsh
+        env:
+          ODL_NO_PAUSE: '1'
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'Kho sách'
+          New-Item -ItemType Directory -Force -Path "$root/PDF"
+          Copy-Item samples/pdf/lorem.pdf "$root/PDF/Kinh tế.pdf"
+          foreach ($launcher in 'Convert-Books', 'Text', 'Full', 'Full') {
+            & "./windows-books/$launcher.bat" --root "$root" --ocr off
+            if ($LASTEXITCODE -ne 0) { throw "Launcher failed: $launcher" }
+          }
+          $book = "$root/MARKDOWN/Kinh tế"
+          if (!(Test-Path "$book/structure.json")) { throw 'Missing full export' }
+          if (!(Select-String -SimpleMatch '<!-- PDF page 1 -->' -Path "$book/Kinh tế.md")) { throw 'Missing page marker' }
+          if (!(Select-String -SimpleMatch 'Bỏ qua' -Path "$root/LOGS/conversion.log")) { throw 'Skip failed' }
 
   # The CLI built as a GraalVM native executable must convert exactly as the JAR
   # does. Its reachability metadata was recorded from sample runs, so a code path

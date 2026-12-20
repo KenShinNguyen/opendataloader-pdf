@@ -1,0 +1,140 @@
+"""Page-level checks against an independent PDFium text extraction."""
+from collections import Counter
+from dataclasses import dataclass
+import html
+from pathlib import Path
+import re
+import runpy
+import unicodedata
+
+import pypdfium2 as pdfium
+
+# Reuse the repo's checks for headings, footnotes and lost glyphs.
+HERE = Path(__file__).resolve().parent
+CHECKER = HERE / "check-markdown-quality.py"
+if not CHECKER.exists():
+    CHECKER = HERE.parent / CHECKER.name
+check_document = runpy.run_path(str(CHECKER))["check"]
+
+MARKER = "<!-- PDF page %page-number% -->"
+PAGE = re.compile(r"^<!-- PDF page (\d+) -->[ \t]*$", re.M)
+IMAGE = re.compile(r"!\[((?:\\.|[^\]\\])*)\]\(<media/(imageFile\d+\.png)>\)")
+GLYPH = re.compile(r"\ufffd|[\ue000-\uf8ff]|(?<=[^\W\d_])\?(?=[^\W\d_])")
+FORMULA = re.compile(r"[∑∏√∫∂∇≈≠≤≥∈∞±]|[₀-₉⁰¹²³⁴-⁹]|[a-zA-Z]\s*=\s*[\w(]")
+NUMBER = re.compile(r"(?<!\w)[+−-]?\d+(?:[.,]\d+)*(?:\s*%)?")
+CURRENCY = re.compile(r"[$€£¥₫₹]|(?<!\w)(?:USD|VND|EUR|GBP|JPY)(?!\w)")
+WORDS = re.compile(r"[^\W_]+")
+
+
+def split_pages(text, expected):
+    matches = list(PAGE.finditer(text))
+    if [int(m[1]) for m in matches] != list(expected) or not matches or text[:matches[0].start()].strip():
+        raise ValueError("Missing, duplicate or out-of-order PDF page markers")
+    ends = [m.start() for m in matches[1:]] + [len(text)]
+    return {int(m[1]): unicodedata.normalize("NFC", text[m.end():end].strip())
+            for m, end in zip(matches, ends)}
+
+
+def plain(md):
+    text = IMAGE.sub("", md)
+    text = re.sub(r"</?(?:table|tr|th|td|br)\b[^>]*>", " ", text, flags=re.I)
+    return html.unescape(text).replace("~~", "")
+
+
+def tokens(text):
+    text = re.sub(r"(?<=\w)[-\u00ad]\r?\n(?=\w)", "", text)
+    return WORDS.findall(unicodedata.normalize("NFKC", text).casefold())
+
+
+def numbers(text):
+    # Keep the sign in "$-5", "-$5" and negative accounting amounts.
+    text = re.sub(r"([−+-])\s*[$€£¥₫₹]\s*(?=\d)", r"\1", text)
+    text = re.sub(r"\([$€£¥₫₹]?\s*(\d+(?:[.,]\d+)+)\)", r"-\1", text)
+    return [re.sub(r"\s+", "", n.replace("−", "-")) for n in NUMBER.findall(text)]
+
+
+@dataclass
+class Reference:
+    text: str
+    kind: str
+    formula: bool
+
+
+def inspect_page(page):
+    textpage = page.get_textpage()
+    try:
+        text = unicodedata.normalize("NFC", textpage.get_text_bounded())
+    finally:
+        textpage.close()
+    area = max(1, page.get_width() * page.get_height())
+    image_area = 0
+    for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE]):
+        left, bottom, right, top = obj.get_bounds()
+        image_area += abs((right - left) * (top - bottom))
+    length = sum(c.isalnum() for c in text)
+    if image_area > area * .45 and length < 40:
+        kind = "scan"
+    elif not length:
+        kind = "image" if image_area else "no-text"
+    else:
+        kind = "mixed" if image_area > area * .1 else "text"
+    return Reference(text, kind, bool(FORMULA.search(text)))
+
+
+def assess(ref, md):
+    text = plain(md)
+    source, result = tokens(ref.text), tokens(text)
+    matches = sum((Counter(source) & Counter(result)).values())
+    coverage = matches / len(source) if source else None
+    issues = []
+    if source and not result:
+        issues.append("missing-text")
+    elif len(source) >= 20 and coverage < .80:
+        issues.append("low-coverage")
+    if GLYPH.search(text):
+        issues.append("lost-glyph")
+    original, extracted = numbers(ref.text), numbers(text)
+    missing = Counter(original) - Counter(extracted)
+    if missing:
+        issues.append("check-numbers")
+    if Counter(CURRENCY.findall(ref.text)) - Counter(CURRENCY.findall(text)):
+        issues.append("check-currency")
+    table = "<table>" in md or bool(re.search(r"^\|[-:| ]+\|$", md, re.M))
+    if table and len(original) >= 4 and original != extracted and not missing:
+        issues.append("check-table-order")
+    # Compare relative order of unique words, ignoring repeated labels and
+    # footer numbers. Large jumps can reveal column interleaving.
+    source_counts, result_counts = Counter(source), Counter(result)
+    anchors = {w: i for i, w in enumerate(result)
+               if len(w) > 3 and result_counts[w] == source_counts[w] == 1}
+    positions = [anchors[w] for w in source if w in anchors]
+    if len(positions) >= 20 and sum(a > b for a, b in zip(positions, positions[1:])) > len(positions) * .2:
+        issues.append("check-reading-order")
+    if ref.formula and "$$" not in md:
+        issues.append("check-formula")
+    if ref.kind == "image" and not md:
+        issues.append("image-only")
+    if ref.kind == "scan" and not result:
+        issues.append("needs-ocr")
+    return {"issues": issues, "reference_words": len(source), "output_words": len(result),
+            "word_overlap": round(coverage, 4) if coverage is not None else None,
+            "missing_numbers": list(missing.elements())[:20], "table": table}
+
+
+def prefer_retry(original, candidate, old_md, new_md):
+    """Reject regressions even when the alternate extractor recovered more words."""
+    if not new_md or not set(candidate["issues"]) <= set(original["issues"]):
+        return False
+    if original["table"] and not candidate["table"]:
+        return False
+    if "[^" in old_md or "[^" in new_md:
+        return False
+    if len(IMAGE.findall(old_md)) > len(IMAGE.findall(new_md)):
+        return False
+    if len(re.findall(r"^#+ ", old_md, re.M)) > len(re.findall(r"^#+ ", new_md, re.M)):
+        return False
+    if Counter(numbers(plain(old_md))) - Counter(numbers(plain(new_md))):
+        return False
+    before = original["word_overlap"] or 0
+    after = candidate["word_overlap"] or 0
+    return after >= before and (after > before or len(candidate["issues"]) < len(original["issues"]))

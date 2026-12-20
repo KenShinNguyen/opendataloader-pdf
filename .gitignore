@@ -87,3 +87,9 @@ verification/verification-report-ci.txt
 # binaries; regeneration is rare and the generator needs pikepdf/reportlab)
 scripts/generate-test-fixtures.py
 
+
+# Local book library and private conversion reports
+/scripts/books/PDF/
+/scripts/books/MARKDOWN/
+/scripts/books/LOGS/
+/scripts/books/*.whl
