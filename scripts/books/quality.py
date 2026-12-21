@@ -64,6 +64,7 @@ class Reference:
     kind: str
     formula: bool
     printed_page: int | None = None
+    top: str = ""
 
 
 def strip_page_numbers(refs):
@@ -73,7 +74,7 @@ def strip_page_numbers(refs):
     for page, ref in enumerate(refs, 1):
         matches = []
         lines = ref.text.splitlines(keepends=True)
-        if lines:
+        if lines and ref.printed_page is None:
             for start, line in [(0, lines[0]), (len(ref.text) - len(lines[-1]), lines[-1])]:
                 if len(line) > 120 or CURRENCY.search(line) or "%" in line:
                     continue
@@ -109,13 +110,15 @@ def inspect_page(page):
     textpage = page.get_textpage()
     try:
         text = unicodedata.normalize("NFC", textpage.get_text_bounded())
+        top = textpage.get_text_bounded(0, .93 * page.get_height(), page.get_width(), page.get_height())
+        top = unicodedata.normalize("NFC", top.splitlines()[0].strip()) if top else ""
     finally:
         textpage.close()
     area = max(1, page.get_width() * page.get_height())
     image_area = 0
     for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE]):
-        left, bottom, right, top = obj.get_bounds()
-        image_area += abs((right - left) * (top - bottom))
+        left, bottom, right, upper = obj.get_bounds()
+        image_area += abs((right - left) * (upper - bottom))
     length = sum(c.isalnum() for c in text)
     if image_area > area * .45 and length < 40:
         kind = "scan"
@@ -123,7 +126,7 @@ def inspect_page(page):
         kind = "image" if image_area else "no-text"
     else:
         kind = "mixed" if image_area > area * .1 else "text"
-    return Reference(text, kind, bool(FORMULA.search(text)))
+    return Reference(text, kind, bool(FORMULA.search(text)), top=top)
 
 
 def assess(ref, md):
@@ -173,13 +176,25 @@ def assess(ref, md):
     positions = [anchors[w] for w in source if w in anchors]
     if len(positions) >= 20 and sum(a > b for a, b in zip(positions, positions[1:])) > len(positions) * .2:
         issues.append("check-reading-order")
+    # A bag of words cannot distinguish intact prose from shuffled columns.
+    # Check contiguous PDF lines with spaces and typography normalized.
+    continuous = "".join(result)
+    broken = []
+    for line in ref.text.splitlines():
+        group = tokens(line)
+        if len(group) >= 4 and "".join(group) not in continuous:
+            broken.append(line.strip()[:140])
+    if broken:
+        issues.append("check-phrases")
+    if re.search(r"(?m)(?:^[A-Za-z][ \t]*\n+){4,}", md):
+        issues.append("check-layout")
     if ref.formula and "$$" not in md:
         issues.append("check-formula")
     if ref.kind == "image" and not md:
         issues.append("image-only")
     if ref.kind == "scan" and not result:
         issues.append("needs-ocr")
-    return {"issues": issues, "reference_words": len(source), "output_words": len(result),
+    return {"issues": issues, "broken_lines": broken[:5], "broken_line_count": len(broken), "reference_words": len(source), "output_words": len(result),
             "word_overlap": round(coverage, 4) if coverage is not None else None,
             "missing_negations": list(lost.elements()),
             "missing_passage": " ".join(longest[:30]) if len(longest) >= 6 else "",

@@ -54,3 +54,9 @@ OCR chỉ chạy với trang nghi scan hoặc văn bản thiếu, ít khớp hay
 ## Chạy từ mã nguồn
 
 Để nhấp đúp trực tiếp trong bản clone cần thêm Maven và JDK. Với môi trường Python đã cài bản SDK của repo, cài `python -m pip install -r scripts/books/requirements.txt` rồi chạy `python scripts/books/convert_books.py --root "D:\OneDrive\KINDLE"`. Bộ kiểm thử dùng `python -m unittest discover -s scripts/books/tests -v`.
+
+## Đối chiếu trước khi dịch
+
+- Xem **quality-report.html** và cột **issues** trong **quality-report.json**. **word_overlap** so sánh số lần xuất hiện của từ, không đo độ chính xác dịch thuật. **check-phrases** cho biết có dòng từ bốn từ trở lên bị mất hoặc thay đổi thứ tự trong bản trích xuất. Xem tối đa năm ví dụ trong **broken_lines**. **check-layout** cảnh báo các chữ rời xếp dọc. Cột đôi, chú thích lề và thứ tự nội bộ của PDF đều có thể gây cảnh báo. Với trang scan, **verify-ocr** vẫn cần kiểm tra ảnh gốc.
+- **repairs** ghi các sửa đổi tự động. Công cụ chỉ nối chữ cái đầu khi tìm được từ liền còn thiếu trong PDF. Một số danh sách bị nhận nhầm thành bảng được ghép lại theo các dòng gốc. Bảng có đường kẻ đều có thể được phục hồi từ tọa độ ô. Chế độ FULL lưu ảnh trang để đối chiếu các sửa đổi và cảnh báo bố cục. Các bảng phức tạp và hình minh họa vẫn cần xem lại.
+- Đầu trang lặp có số trang tăng đều và thông báo bản quyền giống nhau ở cuối nhiều trang được tách khỏi phép so sánh. **notice_page** trỏ đến bản thông báo trong Markdown. Khi nhãn Chapter hoặc Chương ở đầu trang xuất hiện liên tiếp theo số thứ tự, bản chia chương lấy cả phần dẫn trước tiêu đề của trang mở chương.

@@ -24,7 +24,30 @@ def join_prose(text):
     return boundary.sub(join, text)
 
 
-def write_reading_files(folder, md, stem):
+def anchored_chapters(lines, headings, pages, reports):
+    """Prefer consecutive PDF chapter labels over heading depth in complex layouts."""
+    labels = {}
+    for item in reports:
+        label = item.get("chapter_label")
+        if label:
+            labels[item["page"]] = label
+    if len(labels) < 2:
+        return {}
+    numbers = [int(label.split()[-1]) for label in labels.values()]
+    if numbers != list(range(numbers[0], numbers[0] + len(numbers))):
+        return {}
+    first = min(labels)
+    starts = {i: title for i, level, title in headings if level == 1 and pages[i] < first}
+    for i, line in enumerate(lines):
+        n = pages[i]
+        if n not in labels or not PAGE.fullmatch(line):
+            continue
+        title = next((title for j, level, title in headings if pages[j] == n and level <= 3), "")
+        starts[i] = labels[n] + (" · " + title if title else "")
+    return starts
+
+
+def write_reading_files(folder, md, stem, reports=()):
     lines = md.split("\n")
     headings = []
     pages = {}
@@ -46,6 +69,7 @@ def write_reading_files(folder, md, stem):
                 if level == depth + 1 and re.match(r"(?:(?:chapter|chương)\s+)?\d+[.:]?\s+", title, re.I)}
     if len(numbered) >= 2 and any(re.match(r"(part|phần)\s+", title, re.I) for title in starts.values()):
         starts = dict(sorted({**starts, **numbered}.items()))
+    starts = anchored_chapters(lines, headings, pages, reports) or starts
     if not starts or any(line.strip() and not PAGE.fullmatch(line)
                          for line in lines[:min(starts)]):
         starts = {0: stem, **starts}
@@ -92,7 +116,7 @@ def write_report(folder, name, report):
     for p in report["pages"]:
         if not p["issues"]:
             continue
-        details = p["missing_numbers"] + p["missing_negations"] + [p["missing_passage"]]
+        details = p.get("broken_lines", []) + p["missing_numbers"] + p["missing_negations"] + [p["missing_passage"]]
         parts.append(f'<li><b>PDF {p["page"]}</b> · {esc(", ".join(p["issues"]))}'
                      f'<br>{esc(" ".join(details))}</li>')
     parts.append('</ul><h2>Cảnh báo theo dòng Markdown</h2><ul>')
