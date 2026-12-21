@@ -14,7 +14,8 @@ HERE = Path(__file__).resolve().parent
 CHECKER = HERE / "check-markdown-quality.py"
 if not CHECKER.exists():
     CHECKER = HERE.parent / CHECKER.name
-check_document = runpy.run_path(str(CHECKER))["check"]
+checker = runpy.run_path(str(CHECKER))
+check_document = checker["check"]
 
 MARKER = "<!-- PDF page %page-number% -->"
 PAGE = re.compile(r"^<!-- PDF page (\d+) -->[ \t]*$", re.M)
@@ -44,13 +45,16 @@ def plain(md):
 
 def tokens(text):
     text = re.sub(r"(?<=\w)[-\u00ad]\r?\n(?=\w)", "", text)
+    text = re.sub(r"(?<=[^\W\d_])[\x02\u00ad](?=[^\W\d_])", "", text)
     return WORDS.findall(unicodedata.normalize("NFKC", text).casefold())
 
 
 def numbers(text):
+    # PDF text layers often separate the minus sign from the digits.
+    text = re.sub(r"([−+-])[ \t\u00a0]+(?=\d)", r"\1", text)
     # Keep the sign in "$-5", "-$5" and negative accounting amounts.
     text = re.sub(r"([−+-])\s*[$€£¥₫₹]\s*(?=\d)", r"\1", text)
-    text = re.sub(r"\([$€£¥₫₹]?\s*(\d+(?:[.,]\d+)+)\)", r"-\1", text)
+    text = re.sub(r"\([$€£¥₫₹]?\s*(\d+(?:[.,]\d+)*%?)\s*\)", r"-\1", text)
     return [re.sub(r"\s+", "", n.replace("−", "-")) for n in NUMBER.findall(text)]
 
 
@@ -134,6 +138,24 @@ def assess(ref, md):
         issues.append("low-coverage")
     if GLYPH.search(text):
         issues.append("lost-glyph")
+    negations = {"không", "chẳng", "chưa", "chớ", "not", "cannot", "never", "without", "no", "neither", "nor"}
+    lost = Counter(w for w in source if w in negations) - Counter(result)
+    if lost:
+        issues.append("check-negation")
+    # Search for missing stretches even if most of a long page is intact.
+    remaining = Counter(result)
+    gap = []
+    longest = []
+    for word in source:
+        if remaining[word]:
+            remaining[word] -= 1
+            gap = []
+        else:
+            gap.append(word)
+            if len(gap) > len(longest):
+                longest = gap
+    if len(longest) >= 6:
+        issues.append("check-passage")
     original, extracted = numbers(ref.text), numbers(text)
     missing = Counter(original) - Counter(extracted)
     if missing:
@@ -141,7 +163,7 @@ def assess(ref, md):
     if Counter(CURRENCY.findall(ref.text)) - Counter(CURRENCY.findall(text)):
         issues.append("check-currency")
     table = "<table>" in md or bool(re.search(r"^\|[-:| ]+\|$", md, re.M))
-    if table and len(original) >= 4 and original != extracted and not missing:
+    if table and len(original) >= 2 and original != extracted and not missing:
         issues.append("check-table-order")
     # Compare relative order of unique words, ignoring repeated labels and
     # footer numbers. Large jumps can reveal column interleaving.
@@ -159,6 +181,8 @@ def assess(ref, md):
         issues.append("needs-ocr")
     return {"issues": issues, "reference_words": len(source), "output_words": len(result),
             "word_overlap": round(coverage, 4) if coverage is not None else None,
+            "missing_negations": list(lost.elements()),
+            "missing_passage": " ".join(longest[:30]) if len(longest) >= 6 else "",
             "missing_numbers": list(missing.elements())[:20], "table": table}
 
 

@@ -1,6 +1,18 @@
-# Chuyển sách PDF sang Markdown trên Windows 10
+# Chuyển sách PDF sang Markdown trên Windows 10 và macOS
+## macOS
 
-## Chạy lần đầu
+- Cài [Homebrew](https://brew.sh) nếu chưa có. Trong bản clone của KenShinNguyen/opendataloader-pdf, mở thư mục gốc, chạy **Setup-Mac.command** một lần. Lệnh cài Python 3.12, Tk, JDK 21 và Maven qua Homebrew. Bản clone biên dịch khi mã nguồn thay đổi. **Update.command** chỉ cập nhật bản clone đang ở main bằng fast-forward.
+- Hoặc đăng nhập GitHub, tải **macos-books** trong GitHub Actions, giải nén ZIP rồi mở **MacBooks.tar.gz** bằng Finder. Giữ nguyên thư mục MacBooks. Bản này mang theo gói đã biên dịch. Chạy **Setup-Mac.command** để cài môi trường, không cần Maven. Chỉ mở tệp từ nguồn bạn tin cậy.
+- Chép sách vào **~/KINDLE/PDF** rồi nhấp đúp **Convert-Books.command**, **Text.command** hoặc **Full.command**. Kết quả trong **~/KINDLE/MARKDOWN**. Để chọn kho khác, dùng `ODL_BOOK_ROOT="$HOME/Documents/Sách" ./Convert-Books.command` trong Terminal.
+- **Books.command** mở cửa sổ chọn hoặc kéo thả sách, cài thêm tkinterdnd2 ở lần đầu. Tệp được sao chép vào PDF, bỏ qua tên trùng. Nút chuyển đổi xử lý toàn bộ thư mục. Chờ mỗi lượt kết thúc trước khi chạy lượt khác. OCR tùy chọn qua `brew install tesseract tesseract-lang`. Kiểm tra `tesseract --list-langs` để tìm vie và eng.
+
+## Bản dịch và báo cáo trên cả hai hệ điều hành
+
+Giữ bản Markdown chính để tra cứu mốc trang. **TOC.md** liên kết đến các bản trong **chapters/** (với sách tên TOC, mục lục dùng Contents.md). Chương được suy ra từ tiêu đề, có thể chỉ có một phần nếu không nhận diện được cấu trúc. Bản chia chương bổ sung định nghĩa chú thích tìm thấy trong sách, nối câu có khả năng tiếp diễn qua trang và nối từ ngắt bằng dấu gạch khi từ liền cũng xuất hiện trong phần đó. Kiểm tra lại trước khi dịch.
+
+Mở **quality-report.html** để xem cảnh báo theo trang và dòng. **check-negation** báo thiếu từ phủ định, **check-passage** báo chuỗi ít nhất sáu từ chưa đối chiếu được. Số trong ngoặc được xem như số âm nên có thể báo nhầm số chú thích. Thứ tự số trong bảng được so với thứ tự đọc của PDFium. Đây là dấu hiệu cần kiểm tra thủ công. **LOGS/duplicates.json** ghi các PDF trùng nội dung đã xử lý thành công trong lượt chạy, vẫn giữ từng bản. Thời gian còn lại ước tính theo số sách đã xử lý.
+
+## Windows
 
 1. Cài [Python 3.12 x64](https://www.python.org/downloads/windows/) và [Java 21 x64](https://adoptium.net/temurin/releases/). Chọn thêm Python và Java vào PATH. Công cụ cần Python 3.10+ và Java 11+.
 2. Mở [GitHub Actions](https://github.com/KenShinNguyen/opendataloader-pdf/actions/workflows/test-benchmark.yml), chọn lần chạy xanh của nhánh chứa công cụ, đăng nhập GitHub và tải **windows-books** trong phần Artifacts. Giải nén toàn bộ vào thư mục riêng, ví dụ **D:\OneDrive\KINDLE**. Giữ các tệp chương trình và tệp .whl cùng nhau.

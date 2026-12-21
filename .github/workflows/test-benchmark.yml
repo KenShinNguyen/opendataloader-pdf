@@ -8,6 +8,7 @@ on:
       - 'python/**'
       - 'node/**'
       - 'scripts/**'
+      - '*.command'
       - 'verification/**'
       - 'samples/**'
       - 'schema.json'
@@ -243,6 +244,49 @@ jobs:
           if (!(Test-Path "$book/structure.json")) { throw 'Missing full export' }
           if (!(Select-String -SimpleMatch '<!-- PDF page 1 -->' -Path "$book/Kinh tế.md")) { throw 'Missing page marker' }
           if (!(Select-String -SimpleMatch 'Bỏ qua' -Path "$root/LOGS/conversion.log")) { throw 'Skip failed' }
+
+  macos-books:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows-books
+          path: bundle
+      - name: Check Mac launchers with the portable wheel
+        run: |
+          mkdir -p MacBooks/scripts/books
+          cp Setup-Mac.command Books.command Text.command Full.command Convert-Books.command MacBooks/
+          cp bundle/*.whl bundle/*.py bundle/README.md bundle/requirements.txt scripts/books/mac.sh MacBooks/scripts/books/
+          tar -czf MacBooks.tar.gz MacBooks
+          cp samples/pdf/lorem.pdf "$RUNNER_TEMP/lorem.pdf"
+          cd MacBooks
+          export ODL_BOOK_ROOT="$RUNNER_TEMP/Kho sách"
+          mkdir -p "$ODL_BOOK_ROOT/PDF"
+          cp "$RUNNER_TEMP/lorem.pdf" "$ODL_BOOK_ROOT/PDF/Kinh tế.pdf"
+          for script in *.command scripts/books/mac.sh; do bash -n "$script"; done
+          ./Text.command --ocr off
+          ./Full.command --ocr off
+          ./Convert-Books.command --ocr off
+          ./Convert-Books.command --ocr off
+          book="$ODL_BOOK_ROOT/MARKDOWN/Kinh tế"
+          test -s "$book/TOC.md"
+          test -s "$book/quality-report.html"
+          grep -q 'Bỏ qua' "$ODL_BOOK_ROOT/LOGS/conversion.log"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-books
+          path: MacBooks.tar.gz
+          retention-days: 90
 
   # The CLI built as a GraalVM native executable must convert exactly as the JAR
   # does. Its reachability metadata was recorded from sample runs, so a code path

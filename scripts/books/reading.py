@@ -1,0 +1,102 @@
+"""Derived translation copies. Never edit the paginated master."""
+import html
+import re
+
+from quality import checker
+
+PAGE = re.compile(r"<!-- PDF page (\d+) -->")
+NOTE = re.compile(r"^\[\^([^\]]+)\]:.*(?:\n(?:    |\t).*)*", re.M)
+
+
+def join_prose(text):
+    """Join across a page only in reading copies. Retain ambiguous hyphens."""
+    words = set(re.findall(r"[^\W\d_]+", text.casefold()))
+    boundary = re.compile(r"([^\W\d_]+)([-\u00ad]?)\n\n<!-- PDF page \d+ -->\n\n([^\W\d_]+)")
+
+    def join(m):
+        line = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+        if not m[3][0].islower() or line.startswith(("#", ">", "|", " ", "-", "[", "<", "*")):
+            return m[0]
+        if m[2] == "-" and (m[1] + m[3]).casefold() not in words:
+            return m[0]
+        return m[1] + ("" if m[2] else " ") + m[3]
+
+    return boundary.sub(join, text)
+
+
+def write_reading_files(folder, md, stem):
+    lines = md.split("\n")
+    headings = []
+    pages = {}
+    page = 1
+    for i, line in enumerate(checker["visible_lines"](md)):
+        marker = PAGE.fullmatch(line)
+        if marker:
+            page = int(marker[1])
+        pages[i] = page
+        match = checker["HEADING"].match(line)
+        if match:
+            headings.append((i, len(match[1]), match[2]))
+    depth = min((level for _, level, _ in headings), default=1)
+    if sum(level == depth for _, level, _ in headings) == 1 and len(headings) > 2:
+        depth += 1
+    starts = {i: title for i, level, title in headings if level <= depth}
+    # Part headings can sit above numbered chapters. Keep both in that case.
+    numbered = {i: title for i, level, title in headings
+                if level == depth + 1 and re.match(r"(?:(?:chapter|chương)\s+)?\d+[.:]?\s+", title, re.I)}
+    if len(numbered) >= 2 and any(re.match(r"(part|phần)\s+", title, re.I) for title in starts.values()):
+        starts = dict(sorted({**starts, **numbered}.items()))
+    if not starts or any(line.strip() and not PAGE.fullmatch(line)
+                         for line in lines[:min(starts)]):
+        starts = {0: stem, **starts}
+    notes = {m[1]: m[0] for m in NOTE.finditer(md)}
+    chapters = []
+    out = folder / "chapters"
+    out.mkdir()
+    toc = ["# Mục lục", ""]
+    indices = list(starts)
+    for index, start in enumerate(indices):
+        end = indices[index + 1] if index + 1 < len(indices) else len(lines)
+        title = starts[start]
+        slug = re.sub(r"[^\w-]+", "-", title).strip("-")[:45] or "chapter"
+        file = f"{index + 1:02}-{slug}.md"
+        part = "\n".join(lines[start:end]).strip()
+        part = re.sub(r"\n+<!-- PDF page \d+ -->$", "", part)
+        if not part.startswith("<!-- PDF page "):
+            part = f"<!-- PDF page {pages[start]} -->\n\n" + part
+        for key in dict.fromkeys(re.findall(r"\[\^([^\]]+)\]", part)):
+            if key in notes and notes[key] not in part:
+                part += "\n\n" + notes[key]
+        part = join_prose(part).replace("(<media/", "(<../media/").replace(
+            "(<retry/media/", "(<../retry/media/").replace("](media/page-", "](../media/page-")
+        (out / file).write_text(part + "\n", encoding="utf-8")
+        label = html.escape(title).replace("[", "&#91;").replace("]", "&#93;")
+        toc.append(f"- [{label}](chapters/{file}) · PDF {pages[start]}")
+        chapters.append({"title": title, "file": "chapters/" + file, "page": pages[start]})
+    name = "Contents.md" if stem.casefold() == "toc" else "TOC.md"
+    (folder / name).write_text("\n".join(toc) + "\n", encoding="utf-8")
+    return chapters
+
+
+def write_report(folder, name, report):
+    def esc(value):
+        return html.escape(str(value))
+
+    parts = ['<!doctype html><html lang="vi"><meta charset="utf-8">',
+             '<meta name="viewport" content="width=device-width, initial-scale=1">',
+             '<title>Kiểm tra sách</title><style>body{font:17px/1.6 system-ui;margin:4% auto;'
+             'max-width:900px;padding:1rem;color:#16354a}li{padding:.5rem;border-bottom:1px solid #ddd}'
+             'h2{color:#08685c}</style>', f'<h1>{esc(name)}</h1>',
+             f'<p>{report["page_count"]} trang · {len(report["chapters"])} phần · {report["status"]}</p>',
+             '<h2>Trang cần đối chiếu</h2><ul>']
+    for p in report["pages"]:
+        if not p["issues"]:
+            continue
+        details = p["missing_numbers"] + p["missing_negations"] + [p["missing_passage"]]
+        parts.append(f'<li><b>PDF {p["page"]}</b> · {esc(", ".join(p["issues"]))}'
+                     f'<br>{esc(" ".join(details))}</li>')
+    parts.append('</ul><h2>Cảnh báo theo dòng Markdown</h2><ul>')
+    for issue, lines in report["document_checks"].items():
+        parts.append(f'<li>{esc(issue)} · {esc(lines)}</li>')
+    parts.append('</ul><p>Đối chiếu với PDF trước khi dùng số liệu hoặc trích dẫn.</p></html>')
+    (folder / "quality-report.html").write_text("\n".join(parts), encoding="utf-8")
