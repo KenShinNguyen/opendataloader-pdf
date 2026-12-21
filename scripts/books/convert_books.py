@@ -28,7 +28,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 4
+VERSION = 5
 
 
 def digest(path):
@@ -101,6 +101,14 @@ def choose_pages(source, document, fast, cache, mode, engine):
     notices = repeated_notices(refs)
     running_heads(refs)
     strip_page_numbers(list(refs.values()))
+    # A discretionary hyphen is ambiguous. Restore only compounds independently
+    # attested with a hard hyphen elsewhere in the same book.
+    compounds = set()
+    for ref in refs.values():
+        compounds.update(re.findall(r"\b[^\W\d_]{2,}-[^\W\d_]{2,}\b", ref.text))
+    for ref in refs.values():
+        ref.text = re.sub(r"\b[^\W\d_]{2,}\x02[^\W\d_]{2,}\b",
+                          lambda m: m[0].replace("\x02", "-") if m[0].replace("\x02", "-") in compounds else m[0], ref.text)
     for n, md in fast.items():
         ref = refs[n]
         md, actions = repair(ref, md, document, n)
@@ -174,6 +182,10 @@ def choose_pages(source, document, fast, cache, mode, engine):
                 item["clipped_margin"] = clipped
                 item["repairs"].append("clipped-margin")
                 # Keep the layout warning and the original assessment for manual review.
+        if "proof-marks" in item["repairs"]:
+            item["issues"].append("verify-proof-marks")
+        if "flowchart" in item["repairs"]:
+            item["issues"].append("verify-arrows")
         if not fast[n] and item["issues"]:
             fast[n] = "<!-- Review PDF page: " + ", ".join(item["issues"]) + " -->"
     consolidate_notices(notices, fast, reports)
@@ -274,8 +286,8 @@ def book(source, output, logs, mode, engine, force=False):
             with pdfium.PdfDocument(source) as original:
                 for item in reports:
                     visual = {"check-formula", "check-table-order", "check-phrases",
-                              "check-reading-order", "check-layout", "check-sentence"}
-                    if not visual.intersection(item["issues"]) and not set(item["repairs"]) - {"continuation"}:
+                              "check-reading-order", "check-layout", "check-sentence", "check-paragraph-labels", "check-figures"}
+                    if not visual.intersection(item["issues"]) and not set(item["repairs"]) - {"continuation", "paragraph-labels", "spacing"}:
                         continue
                     n = item["page"]
                     path = f"media/page-{n}.png"

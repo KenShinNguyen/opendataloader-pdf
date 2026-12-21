@@ -8,6 +8,7 @@ import unicodedata
 import pypdfium2 as pdfium
 
 from layout import recover
+from regions import recover_regions
 from quality import IMAGE, numbers, plain, tokens
 
 
@@ -220,7 +221,8 @@ def repair(ref, md, document, n):
             md = result
     with closing(document[n-1]) as page:
         md, more = recover(page, ref.text, md)
-    return md, actions + more
+        md, regions = recover_regions(page, ref.text, md)
+    return md, actions + more + regions
 
 
 def consolidate_notices(notices, pages, reports):

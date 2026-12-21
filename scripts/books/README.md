@@ -71,3 +71,13 @@ Công cụ dùng lớp chữ và tọa độ PDFium, không yêu cầu mô hình
 - `clipped_margin` giữ phần chữ nghi bị lặp ở mép trên của hình trải qua hai trang. Kiểm tra ảnh gốc trước khi dịch chú thích. FULL giữ ảnh đối chiếu cho các sửa đổi bố cục và cảnh báo liên quan. Trang chỉ nối dòng thông thường không tạo thêm ảnh.
 
 Chạy lại từ PDF để nhận bản mới. Số phiên bản trong báo cáo giúp tránh dùng lại kết quả cũ. Đọc cảnh báo cùng ảnh gốc vì lớp chữ PDF cũng có thể sai thứ tự.
+
+### Đối chiếu sách có chú giải trong phiên bản 5
+
+- `paragraph-labels` đặt số đoạn in ở lề phải trước đoạn tương ứng khi dãy số liên tục và xác định được vị trí trong văn bản. `check-paragraph-labels` báo dãy số còn đứng riêng.
+- `spacing` đối chiếu cách viết trong lớp chữ để sửa một số từ bị tách và từ ghép mất gạch nối. `examples` ghép ví dụ có lời sửa với danh sách theo thứ tự xuất hiện.
+- `parallel-table` và `comparison-grid` dựng lại một số bảng không viền. `side-by-side` tách các hình đặt cạnh nhau. `check-figures` báo chú thích hình dính nhau.
+- `proof-marks` giữ dòng gốc và trình bày riêng phần gạch bỏ, chữ chèn màu đỏ. Xem ảnh trang khi có `verify-proof-marks` trước khi chấp nhận cách sửa.
+- `radial` và `flowchart` dùng các đường vẽ trong PDF để nhận diện nhánh. Đối chiếu chiều mũi tên khi có `verify-arrows`. Hình dạng khác và trang scan có thể không có dữ liệu hình học cần thiết.
+
+Chạy lại ở chế độ FULL để có ảnh đối chiếu tại các trang sửa bố cục. Các cảnh báo trong báo cáo là gợi ý rà soát. Đủ chữ và số vẫn có thể sai quan hệ giữa các ô hoặc sai vị trí chú thích.
