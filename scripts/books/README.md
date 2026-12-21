@@ -60,3 +60,14 @@ OCR chỉ chạy với trang nghi scan hoặc văn bản thiếu, ít khớp hay
 - Xem **quality-report.html** và cột **issues** trong **quality-report.json**. **word_overlap** so sánh số lần xuất hiện của từ, không đo độ chính xác dịch thuật. **check-phrases** cho biết có dòng từ bốn từ trở lên bị mất hoặc thay đổi thứ tự trong bản trích xuất. Xem tối đa năm ví dụ trong **broken_lines**. **check-layout** cảnh báo các chữ rời xếp dọc. Cột đôi, chú thích lề và thứ tự nội bộ của PDF đều có thể gây cảnh báo. Với trang scan, **verify-ocr** vẫn cần kiểm tra ảnh gốc.
 - **repairs** ghi các sửa đổi tự động. Công cụ chỉ nối chữ cái đầu khi tìm được từ liền còn thiếu trong PDF. Một số danh sách bị nhận nhầm thành bảng được ghép lại theo các dòng gốc. Bảng có đường kẻ đều có thể được phục hồi từ tọa độ ô. Chế độ FULL lưu ảnh trang để đối chiếu các sửa đổi và cảnh báo bố cục. Các bảng phức tạp và hình minh họa vẫn cần xem lại.
 - Đầu trang lặp có số trang tăng đều và thông báo bản quyền giống nhau ở cuối nhiều trang được tách khỏi phép so sánh. **notice_page** trỏ đến bản thông báo trong Markdown. Khi nhãn Chapter hoặc Chương ở đầu trang xuất hiện liên tiếp theo số thứ tự, bản chia chương lấy cả phần dẫn trước tiêu đề của trang mở chương.
+
+### Bố cục và ngữ cảnh trong phiên bản 4
+
+Công cụ dùng lớp chữ và tọa độ PDFium, không yêu cầu mô hình AI mới. Trường `repairs` ghi các thay đổi theo trang.
+
+- `insets` và `columns` sắp lại trang mẫu chồng lấn và mục lục đánh số theo thứ tự lớp chữ khi nội dung khớp.
+- `sentence`, `caption`, `continuation` và `word-boundary` dùng văn bản nguồn để kiểm tra vị trí nối câu, dòng và từ. `check-sentence` báo khi cả hai cụm ba từ vẫn có mặt nhưng đoạn nối giữa chúng đã thay đổi. Xem ví dụ trong `sentence_gaps`.
+- `mind-map` dùng đường nối và các ô hình bầu dục để tạo danh sách lồng nhau. `paired-columns`, `branches` và `equation` dựng bảng cho một số dạng cột, sơ đồ và công thức có dấu cộng và dấu bằng. Hình dạng khác hoặc sơ đồ chỉ có ảnh vẫn cần xem PDF.
+- `clipped_margin` giữ phần chữ nghi bị lặp ở mép trên của hình trải qua hai trang. Kiểm tra ảnh gốc trước khi dịch chú thích. FULL giữ ảnh đối chiếu cho các sửa đổi bố cục và cảnh báo liên quan. Trang chỉ nối dòng thông thường không tạo thêm ảnh.
+
+Chạy lại từ PDF để nhận bản mới. Số phiên bản trong báo cáo giúp tránh dùng lại kết quả cũ. Đọc cảnh báo cùng ảnh gốc vì lớp chữ PDF cũng có thể sai thứ tự.

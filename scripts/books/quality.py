@@ -129,6 +129,26 @@ def inspect_page(page):
     return Reference(text, kind, bool(FORMULA.search(text)), top=top)
 
 
+def broken_sentences(source, result):
+    """Check adjacent lines where both sides survived but their junction did not."""
+    lines = source.splitlines()
+    trigrams = Counter(zip(result, result[1:], result[2:]))
+    joins = set(zip(*(result[i:] for i in range(6))))
+    missing = []
+    for a, b in zip(lines, lines[1:]):
+        a, b = a.strip(), b.strip()
+        if not (a and b and b[0].islower() and (a[-1].isalpha() or a[-1] == ",")):
+            continue
+        if len(a)<18 or len(b)<18 or re.match(r"(?i)^(?:fig\.|https?://)",b) or " / " in b:
+            continue
+        left, right = tuple(tokens(a)[-3:]), tuple(tokens(b)[:3])
+        if trigrams[left] == trigrams[right] == 1 and left+right not in joins:
+            missing.append(a[-65:] + " " + b[:65])
+            if len(missing) == 5:
+                break
+    return missing
+
+
 def assess(ref, md):
     text = plain(md)
     source, result = tokens(ref.text), tokens(text)
@@ -184,6 +204,9 @@ def assess(ref, md):
         group = tokens(line)
         if len(group) >= 4 and "".join(group) not in continuous:
             broken.append(line.strip()[:140])
+    gaps = broken_sentences(ref.text, result)
+    if gaps:
+        issues.append("check-sentence")
     if broken:
         issues.append("check-phrases")
     if re.search(r"(?m)(?:^[A-Za-z][ \t]*\n+){4,}", md):
@@ -194,7 +217,7 @@ def assess(ref, md):
         issues.append("image-only")
     if ref.kind == "scan" and not result:
         issues.append("needs-ocr")
-    return {"issues": issues, "broken_lines": broken[:5], "broken_line_count": len(broken), "reference_words": len(source), "output_words": len(result),
+    return {"issues": issues, "sentence_gaps": gaps, "broken_lines": broken[:5], "broken_line_count": len(broken), "reference_words": len(source), "output_words": len(result),
             "word_overlap": round(coverage, 4) if coverage is not None else None,
             "missing_negations": list(lost.elements()),
             "missing_passage": " ".join(longest[:30]) if len(longest) >= 6 else "",
