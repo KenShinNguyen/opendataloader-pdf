@@ -5,6 +5,7 @@ from contextlib import closing
 import hashlib
 import json
 import logging
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ import tempfile
 import uuid
 import time
 
+from fidelity import consolidate_notices, repair, repeated_notices, running_heads
 from reading import write_reading_files, write_report
 
 from PIL import Image
@@ -25,7 +27,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 2
+VERSION = 3
 
 
 def digest(path):
@@ -95,12 +97,18 @@ def choose_pages(source, document, fast, cache, mode, engine):
     for n in fast:
         with closing(document[n - 1]) as page:
             refs[n] = inspect_page(page)
+    notices = repeated_notices(refs)
+    running_heads(refs)
     strip_page_numbers(list(refs.values()))
     for n, md in fast.items():
         ref = refs[n]
+        md, actions = repair(ref, md, document, n)
         fast[n], recovered = recover_dois(ref, md)
+        chapter = re.fullmatch(r"(Chapter|Chương)\s*(\d{1,3})", ref.top, re.I)
         reports[n] = {"page": n, "printed_page": ref.printed_page, "kind": ref.kind,
-                      "recovered_dois": recovered,
+                      "chapter_label": f"{chapter[1]} {chapter[2]}" if chapter else None,
+                      "recovered_dois": recovered, "repairs": actions,
+                      "running_head": ref.top if ref.top and ref.top not in ref.text else None,
                       "pass": "fast", **assess(ref, fast[n])}
 
     retry = [n for n, item in reports.items() if RETRY.intersection(item["issues"])]
@@ -116,12 +124,14 @@ def choose_pages(source, document, fast, cache, mode, engine):
             item["initial_issues"] = item["issues"]
             item["retry"] = "failed" if n not in alternate else "kept-original"
             if n in alternate:
+                alternate[n], actions = repair(refs[n], alternate[n], document, n)
                 alternate[n], recovered = recover_dois(refs[n], alternate[n])
                 candidate = assess(refs[n], alternate[n])
                 if prefer_retry(item, candidate, fast[n], alternate[n]):
                     fast[n] = alternate[n]
                     item.update(candidate)
                     item["recovered_dois"] = recovered
+                    item["repairs"] = actions
                     item["pass"] = "retry"
                     item["retry"] = "accepted"
 
@@ -159,6 +169,7 @@ def choose_pages(source, document, fast, cache, mode, engine):
     for n, item in reports.items():
         if not fast[n] and item["issues"]:
             fast[n] = "<!-- Review PDF page: " + ", ".join(item["issues"]) + " -->"
+    consolidate_notices(notices, fast, reports)
     return list(reports.values())
 
 
@@ -255,7 +266,9 @@ def book(source, output, logs, mode, engine, force=False):
             # reliably represent superscripts or the order of table columns.
             with pdfium.PdfDocument(source) as original:
                 for item in reports:
-                    if not {"check-formula", "check-table-order"}.intersection(item["issues"]):
+                    visual = {"check-formula", "check-table-order", "check-phrases",
+                              "check-reading-order", "check-layout"}
+                    if not visual.intersection(item["issues"]) and not item["repairs"]:
                         continue
                     n = item["page"]
                     path = f"media/page-{n}.png"
@@ -267,7 +280,7 @@ def book(source, output, logs, mode, engine, force=False):
         md = "\n\n".join(f"<!-- PDF page {n} -->\n\n{text}" for n, text in pages.items()) + "\n"
         (staged / (source.stem + ".md")).write_text(md, encoding="utf-8")
         findings = check_document(md, staged)
-        chapters = write_reading_files(staged, md, source.stem)
+        chapters = write_reading_files(staged, md, source.stem, reports)
         review = any(p["issues"] for p in reports) or bool(findings)
         report = {"tool": "odl-books", "settings": settings, "tagged": tagged,
                   "status": "review" if review else "ok", "page_count": len(pages),
