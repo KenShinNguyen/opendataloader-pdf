@@ -211,6 +211,10 @@ def assess(ref, md):
         issues.append("check-phrases")
     if re.search(r"(?m)(?:^[A-Za-z][ \t]*\n+){4,}", md):
         issues.append("check-layout")
+    if re.search(r"(?m)(?:^\d{1,3}\.[ \t]*\n){2,}", md+"\n"):
+        issues.append("check-paragraph-labels")
+    if re.search(r"(?im)^[-# ]*fig\. *\d+\.\d+\s+[-# ]*fig\. *\d+\.\d+\s*$", md):
+        issues.append("check-figures")
     if ref.formula and "$$" not in md:
         issues.append("check-formula")
     if ref.kind == "image" and not md:
