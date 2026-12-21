@@ -116,7 +116,7 @@ def write_report(folder, name, report):
     for p in report["pages"]:
         if not p["issues"]:
             continue
-        details = p.get("broken_lines", []) + p["missing_numbers"] + p["missing_negations"] + [p["missing_passage"]]
+        details = p.get("sentence_gaps", []) + p.get("broken_lines", []) + p["missing_numbers"] + p["missing_negations"] + [p["missing_passage"]]
         parts.append(f'<li><b>PDF {p["page"]}</b> · {esc(", ".join(p["issues"]))}'
                      f'<br>{esc(" ".join(details))}</li>')
     parts.append('</ul><h2>Cảnh báo theo dòng Markdown</h2><ul>')

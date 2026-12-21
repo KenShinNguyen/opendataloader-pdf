@@ -13,6 +13,7 @@ import tempfile
 import uuid
 import time
 
+from layout import clipped_header
 from fidelity import consolidate_notices, repair, repeated_notices, running_heads
 from reading import write_reading_files, write_report
 
@@ -27,7 +28,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 3
+VERSION = 4
 
 
 def digest(path):
@@ -167,6 +168,12 @@ def choose_pages(source, document, fast, cache, mode, engine):
         item["ocr"] = engine.languages
         item["issues"].append("verify-ocr")
     for n, item in reports.items():
+        if item["running_head"] and n-1 in fast and "figure-statistic" in item["repairs"]:
+            fast[n], clipped = clipped_header(fast[n-1], fast[n], item["running_head"])
+            if clipped:
+                item["clipped_margin"] = clipped
+                item["repairs"].append("clipped-margin")
+                # Keep the layout warning and the original assessment for manual review.
         if not fast[n] and item["issues"]:
             fast[n] = "<!-- Review PDF page: " + ", ".join(item["issues"]) + " -->"
     consolidate_notices(notices, fast, reports)
@@ -267,8 +274,8 @@ def book(source, output, logs, mode, engine, force=False):
             with pdfium.PdfDocument(source) as original:
                 for item in reports:
                     visual = {"check-formula", "check-table-order", "check-phrases",
-                              "check-reading-order", "check-layout"}
-                    if not visual.intersection(item["issues"]) and not item["repairs"]:
+                              "check-reading-order", "check-layout", "check-sentence"}
+                    if not visual.intersection(item["issues"]) and not set(item["repairs"]) - {"continuation"}:
                         continue
                     n = item["page"]
                     path = f"media/page-{n}.png"

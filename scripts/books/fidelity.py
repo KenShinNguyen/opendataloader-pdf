@@ -7,6 +7,7 @@ import unicodedata
 
 import pypdfium2 as pdfium
 
+from layout import recover
 from quality import IMAGE, numbers, plain, tokens
 
 
@@ -217,7 +218,9 @@ def repair(ref, md, document, n):
         if result != md:
             actions.append("grid")
             md = result
-    return md, actions
+    with closing(document[n-1]) as page:
+        md, more = recover(page, ref.text, md)
+    return md, actions + more
 
 
 def consolidate_notices(notices, pages, reports):
