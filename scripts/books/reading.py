@@ -5,6 +5,7 @@ import re
 from quality import checker
 
 PAGE = re.compile(r"<!-- PDF page (\d+) -->")
+ANNOTATIONS = re.compile(r"\n*<!-- PDF annotations: page \d+ -->\n.*?(?=\n\n<!-- PDF page \d+ -->|\Z)", re.S)
 NOTE = re.compile(r"^\[\^([^\]]+)\]:.*(?:\n(?:    |\t).*)*", re.M)
 
 
@@ -88,10 +89,13 @@ def write_reading_files(folder, md, stem, reports=()):
         part = re.sub(r"\n+<!-- PDF page \d+ -->$", "", part)
         if not part.startswith("<!-- PDF page "):
             part = f"<!-- PDF page {pages[start]} -->\n\n" + part
+        # Page lists would keep a sentence cut by the page break apart. Close the chapter with them.
+        annotations = [m.strip() for m in ANNOTATIONS.findall(part)]
+        part = ANNOTATIONS.sub("", part)
         for key in dict.fromkeys(re.findall(r"\[\^([^\]]+)\]", part)):
             if key in notes and notes[key] not in part:
                 part += "\n\n" + notes[key]
-        part = join_prose(part).replace("(<media/", "(<../media/").replace(
+        part = "\n\n".join([join_prose(part), *annotations]).replace("(<media/", "(<../media/").replace(
             "(<retry/media/", "(<../retry/media/").replace("](media/page-", "](../media/page-")
         (out / file).write_text(part + "\n", encoding="utf-8")
         label = html.escape(title).replace("[", "&#91;").replace("]", "&#93;")

@@ -45,6 +45,8 @@ export interface ConvertOptions {
   pages?: string;
   /** Include page headers and footers in output */
   includeHeaderFooter?: boolean;
+  /** Link addresses, form field values and comments in Markdown output. Values: off (leave out), inline (links on their own words, the rest listed under each page), list (everything listed under each page). Default: off */
+  annotationOutput?: string;
   /** Detect strikethrough text and wrap with ~~ in Markdown output or <del></del> tag in HTML output (experimental) */
   detectStrikethrough?: boolean;
   /** Also pack each document's output files and its images folder into <name>.zip in the output folder */
@@ -99,6 +101,7 @@ export interface CliOptions {
   imageDir?: string;
   pages?: string;
   includeHeaderFooter?: boolean;
+  annotationOutput?: string;
   detectStrikethrough?: boolean;
   zipOutput?: boolean;
   hybrid?: string;
@@ -180,6 +183,9 @@ export function buildConvertOptions(cliOptions: CliOptions): ConvertOptions {
   }
   if (cliOptions.includeHeaderFooter) {
     convertOptions.includeHeaderFooter = true;
+  }
+  if (cliOptions.annotationOutput !== undefined && cliOptions.annotationOutput !== null) {
+    convertOptions.annotationOutput = cliOptions.annotationOutput;
   }
   if (cliOptions.detectStrikethrough) {
     convertOptions.detectStrikethrough = true;
@@ -304,6 +310,9 @@ export function buildArgs(options: ConvertOptions): string[] {
   }
   if (options.includeHeaderFooter) {
     args.push('--include-header-footer');
+  }
+  if (options.annotationOutput !== undefined && options.annotationOutput !== null) {
+    args.push('--annotation-output', String(options.annotationOutput));
   }
   if (options.detectStrikethrough) {
     args.push('--detect-strikethrough');

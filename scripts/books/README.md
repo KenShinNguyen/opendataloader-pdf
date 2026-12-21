@@ -81,3 +81,9 @@ Chạy lại từ PDF để nhận bản mới. Số phiên bản trong báo cá
 - `radial` và `flowchart` dùng các đường vẽ trong PDF để nhận diện nhánh. Đối chiếu chiều mũi tên khi có `verify-arrows`. Hình dạng khác và trang scan có thể không có dữ liệu hình học cần thiết.
 
 Chạy lại ở chế độ FULL để có ảnh đối chiếu tại các trang sửa bố cục. Các cảnh báo trong báo cáo là gợi ý rà soát. Đủ chữ và số vẫn có thể sai quan hệ giữa các ô hoặc sai vị trí chú thích.
+
+### Liên kết, biểu mẫu và ghi chú trong phiên bản 6
+
+- Địa chỉ liên kết, giá trị ô biểu mẫu, ghi chú và đoạn tô sáng trong PDF được liệt kê ở cuối trang tương ứng, sau dòng `<!-- PDF annotations: page N -->`. Trong thư mục `chapters`, các danh sách này nằm ở cuối chương để không cắt đôi câu nối qua trang.
+- Ghi chú ẩn bị bỏ qua. Ô mật khẩu chỉ ghi `(password)`. Liên kết nội bộ giữa các trang không được liệt kê.
+- Chữ số, dấu trừ và ký hiệu toán thiếu mã Unicode được đọc lại từ tên ký tự trong phông nhúng, thay vì thành dấu `?`.

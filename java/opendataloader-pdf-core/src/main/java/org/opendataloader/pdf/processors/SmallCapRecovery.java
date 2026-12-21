@@ -24,7 +24,10 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.font.PDCIDFontType2;
 import org.apache.pdfbox.pdmodel.font.PDFont;
+import org.apache.pdfbox.pdmodel.font.PDSimpleFont;
 import org.apache.pdfbox.pdmodel.font.PDType0Font;
+import org.apache.pdfbox.pdmodel.font.PDType1CFont;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.util.Matrix;
 import org.apache.pdfbox.util.Vector;
@@ -52,6 +55,8 @@ final class SmallCapRecovery extends PDFTextStripper {
     private static final Logger LOGGER = Logger.getLogger(SmallCapRecovery.class.getName());
     private static final String KNOWN_FONT = "EBGaramond-";
     private final Map<Integer, List<TextChunk>> targets = new HashMap<>();
+    /** Every run with an unmapped glyph, by page and font, for the glyph-name lookup. */
+    private final Map<Integer, Map<String, List<TextChunk>>> unmapped = new HashMap<>();
     private final Map<PDFont, Map<Integer, String>> decodedGlyphs = new IdentityHashMap<>();
 
     private static class KnownOutlines {
@@ -101,6 +106,11 @@ final class SmallCapRecovery extends PDFTextStripper {
                 || (name.length() > 7 && name.charAt(6) == '+' && name.startsWith(KNOWN_FONT, 7)));
     }
 
+    /** Without the subset tag ("GKDCHH+Brill-Roman"), which veraPDF removes and PDFBox keeps. */
+    private static String baseName(String name) {
+        return name == null ? "" : name.replaceFirst("^[A-Z]{6}\\+", "");
+    }
+
     private static boolean missing(char character) {
         return character == '\uFFFD' || character == 0;
     }
@@ -114,9 +124,19 @@ final class SmallCapRecovery extends PDFTextStripper {
                 if (item instanceof TextChunk) {
                     TextChunk chunk = (TextChunk) item;
                     String value = chunk.getValue();
+                    if (value != null) {
+                        value = GlyphNames.repairSymbols(chunk.getFontName(), value);
+                        if (!value.equals(chunk.getValue())) {
+                            chunk.setValue(value);
+                        }
+                    }
                     if (value == null || chunk.getSymbolEnds() == null
                             || chunk.getSymbolEnds().size() != value.length() + 1) {
                         continue;
+                    }
+                    if (value.indexOf('\uFFFD') >= 0 && chunk.getFontName() != null) {
+                        reader.unmapped.computeIfAbsent(page + 1, ignored -> new HashMap<>())
+                                .computeIfAbsent(baseName(chunk.getFontName()), ignored -> new ArrayList<>()).add(chunk);
                     }
                     if (isKnownFont(chunk.getFontName()) && (value.indexOf(0) >= 0 || value.indexOf('\uFFFD') >= 0)) {
                         knownFontRuns.add(chunk);
@@ -133,7 +153,7 @@ final class SmallCapRecovery extends PDFTextStripper {
                 reader.targets.put(page + 1, knownFontRuns);
             }
         }
-        if (reader.targets.isEmpty()) {
+        if (reader.targets.isEmpty() && reader.unmapped.isEmpty()) {
             return;
         }
         try (PDDocument pdf = Loader.loadPDF(new File(file), password == null ? "" : password)) {
@@ -145,7 +165,7 @@ final class SmallCapRecovery extends PDFTextStripper {
 
     @Override
     public void processPage(PDPage page) throws IOException {
-        if (targets.containsKey(getCurrentPageNo())) {
+        if (targets.containsKey(getCurrentPageNo()) || unmapped.containsKey(getCurrentPageNo())) {
             super.processPage(page);
         }
     }
@@ -173,7 +193,14 @@ final class SmallCapRecovery extends PDFTextStripper {
 
     @Override
     protected void showGlyph(Matrix matrix, PDFont font, int code, Vector advance) throws IOException {
-        if (!(font instanceof PDType0Font) || !font.isEmbedded()) {
+        if (!font.isEmbedded()) {
+            return;
+        }
+        if (font instanceof PDType1Font || font instanceof PDType1CFont) {
+            recoverByName(matrix, (PDSimpleFont) font, code, advance);
+            return;
+        }
+        if (!(font instanceof PDType0Font) || !targets.containsKey(getCurrentPageNo())) {
             return;
         }
         boolean knownFont = isKnownFont(font.getName());
@@ -187,7 +214,7 @@ final class SmallCapRecovery extends PDFTextStripper {
         // when the PDF positions letters separately. Match the actual end.
         double glyphEnd = matrix.getTranslateX() + advance.getX() * matrix.getScaleX();
         for (TextChunk chunk : targets.get(getCurrentPageNo())) {
-            if (!font.getName().equals(chunk.getFontName())
+            if (chunk.getFontName() == null || !baseName(font.getName()).equals(baseName(chunk.getFontName()))
                     || Math.abs(chunk.getBaseLine() - matrix.getTranslateY()) > 0.5) {
                 continue;
             }
@@ -208,6 +235,38 @@ final class SmallCapRecovery extends PDFTextStripper {
                     chunk.setValue(value.substring(0, i) + replacement + value.substring(i + 1));
                     break;
                 }
+            }
+        }
+    }
+
+    /**
+     * Only Type 1 and CFF fonts are read this way: their glyph names come from the font
+     * program or its /Differences. Type 3 names are arbitrary, and for a TrueType font
+     * the name would only be a guess from a standard encoding.
+     */
+    private void recoverByName(Matrix matrix, PDSimpleFont font, int code, Vector advance) {
+        List<TextChunk> chunks = unmapped.getOrDefault(getCurrentPageNo(), Map.of())
+                .get(baseName(font.getName()));
+        if (chunks == null || font.getEncoding() == null) {
+            return;
+        }
+        double start = matrix.getTranslateX();
+        double end = start + advance.getX() * matrix.getScaleX();
+        for (TextChunk chunk : chunks) {
+            String value = chunk.getValue();
+            if (Math.abs(chunk.getBaseLine() - matrix.getTranslateY()) > 0.5) {
+                continue;
+            }
+            for (int i = value.indexOf('\uFFFD'); i >= 0; i = value.indexOf('\uFFFD', i + 1)) {
+                if (Math.abs(chunk.getSymbolStartCoordinate(i) - start) > 0.5
+                        && Math.abs(chunk.getSymbolEndCoordinate(i) - end) > 0.5) {
+                    continue;
+                }
+                String replacement = GlyphNames.toUnicode(font.getName(), font.getEncoding().getName(code));
+                if (replacement != null) {
+                    chunk.setValue(value.substring(0, i) + replacement + value.substring(i + 1));
+                }
+                return;
             }
         }
     }

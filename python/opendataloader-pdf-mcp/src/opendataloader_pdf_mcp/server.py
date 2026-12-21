@@ -30,6 +30,7 @@ def convert_pdf(
     image_output: str | None = None,
     image_format: str | None = None,
     include_header_footer: bool = False,
+    annotation_output: str | None = None,
     detect_strikethrough: bool = False,
     hybrid: str | None = None,
     hybrid_mode: str | None = None,
@@ -61,6 +62,8 @@ def convert_pdf(
         image_output: Image output mode. Values: off, embedded, external.
         image_format: Image format. Values: png, jpeg.
         include_header_footer: Include page headers and footers in output.
+        annotation_output: Link addresses, form field values and comments in Markdown.
+            Values: off, inline, list. Default: off.
         detect_strikethrough: Detect strikethrough text (experimental).
         hybrid: Hybrid backend. Values: off, docling-fast.
         hybrid_mode: Hybrid triage mode. Values: auto, full.
@@ -134,6 +137,8 @@ def convert_pdf(
             kwargs["image_format"] = image_format
         if include_header_footer:
             kwargs["include_header_footer"] = True
+        if annotation_output is not None:
+            kwargs["annotation_output"] = annotation_output
         if detect_strikethrough:
             kwargs["detect_strikethrough"] = True
         if hybrid is not None:

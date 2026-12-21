@@ -99,6 +99,7 @@ public class Config {
     private String hybrid = HYBRID_OFF;
     private final HybridConfig hybridConfig = new HybridConfig();
     private boolean includeHeaderFooter = false;
+    private String annotationOutput = ANNOTATION_OUTPUT_OFF;
     private boolean detectStrikethrough = false;
     private Double spaceRatio;
 
@@ -121,6 +122,15 @@ public class Config {
     /** Image output mode: external file references. */
     public static final String IMAGE_OUTPUT_EXTERNAL = "external";
     private static Set<String> imageOutputOptions = new HashSet<>();
+
+    /** Annotation output mode: leave links, form values and comments out of Markdown. */
+    public static final String ANNOTATION_OUTPUT_OFF = "off";
+    /** Annotation output mode: put links on their own words, and list the rest under each page. */
+    public static final String ANNOTATION_OUTPUT_INLINE = "inline";
+    /** Annotation output mode: leave the text untouched and list everything under each page. */
+    public static final String ANNOTATION_OUTPUT_LIST = "list";
+    private static final List<String> annotationOutputOptions =
+        List.of(ANNOTATION_OUTPUT_OFF, ANNOTATION_OUTPUT_INLINE, ANNOTATION_OUTPUT_LIST);
 
     static {
         readingOrderOptions.add(READING_ORDER_OFF);
@@ -908,6 +918,32 @@ public class Config {
      */
     public void setIncludeHeaderFooter(boolean includeHeaderFooter) {
         this.includeHeaderFooter = includeHeaderFooter;
+    }
+
+    /**
+     * Gets how links, form field values and comments are written to Markdown.
+     *
+     * @return The annotation output mode (off, inline, or list).
+     */
+    public String getAnnotationOutput() {
+        return annotationOutput;
+    }
+
+    /**
+     * Sets how links, form field values and comments are written to Markdown.
+     *
+     * @param annotationOutput The annotation output mode (off, inline, or list).
+     * @throws IllegalArgumentException if the mode is not supported.
+     */
+    public void setAnnotationOutput(String annotationOutput) {
+        String mode = annotationOutput == null
+            ? ANNOTATION_OUTPUT_OFF : annotationOutput.trim().toLowerCase(Locale.ROOT);
+        if (!annotationOutputOptions.contains(mode)) {
+            throw new IllegalArgumentException(
+                String.format("Unsupported annotation output mode '%s'. Supported values: %s",
+                    annotationOutput, String.join(", ", annotationOutputOptions)));
+        }
+        this.annotationOutput = mode;
     }
 
     private boolean zipOutput = false;

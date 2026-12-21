@@ -23,12 +23,12 @@ from opendataloader_pdf import convert
 
 from ocr import Tesseract
 from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
-                     prefer_retry, recover_dois, split_pages, strip_page_numbers, tokens)
+                     prefer_retry, recover_dois, split_annotations, split_pages, strip_page_numbers, tokens)
 
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 5
+VERSION = 6
 
 
 def digest(path):
@@ -68,6 +68,7 @@ def extract(source, target, mode, tagged, pages, retry=False):
                     image_output="external" if images else "off",
                     image_dir=out / "media" if images else None,
                     markdown_with_html=images, markdown_page_separator=MARKER,
+                    annotation_output="list",
                     table_method="default" if retry else "cluster",
                     pages=",".join(map(str, pages)) if retry else None)
             md = out / (source.stem + ".md")
@@ -78,6 +79,10 @@ def extract(source, target, mode, tagged, pages, retry=False):
                 structure.rename(out / "structure.json")
             md.rename(out / "pages.txt")
             out.rename(target)
+    return split_annotations(read_pages(target, pages))[0]
+
+
+def read_pages(target, pages):
     return split_pages((target / "pages.txt").read_text(encoding="utf-8"), pages)
 
 
@@ -296,6 +301,8 @@ def book(source, output, logs, mode, engine, force=False):
                             bitmap.to_pil().save(staged / path)
                     item["reference_image"] = path
                     pages[n] += f"\n\n[PDF page {n}]({path})"
+        for n, notes in split_annotations(read_pages(cache / "fast", list(pages)))[1].items():
+            pages[n] = (pages[n] + "\n\n" + notes).strip()
         md = "\n\n".join(f"<!-- PDF page {n} -->\n\n{text}" for n, text in pages.items()) + "\n"
         (staged / (source.stem + ".md")).write_text(md, encoding="utf-8")
         findings = check_document(md, staged)

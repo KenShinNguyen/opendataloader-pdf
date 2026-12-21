@@ -19,6 +19,7 @@ check_document = checker["check"]
 
 MARKER = "<!-- PDF page %page-number% -->"
 PAGE = re.compile(r"^<!-- PDF page (\d+) -->[ \t]*$", re.M)
+ANNOTATIONS = re.compile(r"^<!-- PDF annotations: page \d+ -->[ \t]*$", re.M)
 IMAGE = re.compile(r"!\[((?:\\.|[^\]\\])*)\]\(<media/(imageFile\d+\.png)>\)")
 GLYPH = re.compile(r"\ufffd|[\ue000-\uf8ff]|(?<=[^\W\d_])\?(?=[^\W\d_])")
 FORMULA = re.compile(r"[∑∏√∫∂∇≈≠≤≥∈∞±]|[₀-₉⁰¹²³⁴-⁹]|[a-zA-Z]\s*=\s*[\w(]")
@@ -35,6 +36,13 @@ def split_pages(text, expected):
     ends = [m.start() for m in matches[1:]] + [len(text)]
     return {int(m[1]): unicodedata.normalize("NFC", text[m.end():end].strip())
             for m, end in zip(matches, ends)}
+
+
+def split_annotations(pages):
+    """Links, form values and comments are not page text: keep them out of its checks."""
+    parts = {n: ANNOTATIONS.split(text, 1) for n, text in pages.items()}
+    notes = {n: pages[n][len(p[0]):].strip() for n, p in parts.items() if len(p) > 1}
+    return {n: p[0].rstrip() for n, p in parts.items()}, notes
 
 
 def plain(md):
