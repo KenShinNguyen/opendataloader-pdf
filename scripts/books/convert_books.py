@@ -10,6 +10,9 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+import time
+
+from reading import write_reading_files, write_report
 
 from PIL import Image
 import pypdfium2 as pdfium
@@ -21,7 +24,8 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
-VERSION = 1
+RETRY.update({"check-negation", "check-passage", "check-table-order"})
+VERSION = 2
 
 
 def digest(path):
@@ -262,11 +266,15 @@ def book(source, output, logs, mode, engine, force=False):
                     pages[n] += f"\n\n[PDF page {n}]({path})"
         md = "\n\n".join(f"<!-- PDF page {n} -->\n\n{text}" for n, text in pages.items()) + "\n"
         (staged / (source.stem + ".md")).write_text(md, encoding="utf-8")
-        findings = check_document(md)
+        findings = check_document(md, staged)
+        chapters = write_reading_files(staged, md, source.stem)
         review = any(p["issues"] for p in reports) or bool(findings)
         report = {"tool": "odl-books", "settings": settings, "tagged": tagged,
                   "status": "review" if review else "ok", "page_count": len(pages),
-                  "pages": reports, "document_checks": findings, "files": manifest(staged)}
+                  "pages": reports, "document_checks": findings, "files": {}}
+        report["chapters"] = chapters
+        write_report(staged, source.name, report)
+        report["files"] = manifest(staged)
         write_json(staged / REPORT, report)
         if digest(source) != settings["pdf_sha256"]:
             raise ValueError("PDF đã thay đổi trong lúc xử lý")
@@ -303,6 +311,9 @@ def main(argv=None):
     failures = []
     reviews = 0
     errors = 0
+    seen = {}
+    duplicates = []
+    started = time.monotonic()
     for index, source in enumerate(sources, 1):
         relative = source.relative_to(inputs)
         logging.info("[%d/%d] %s", index, len(sources), relative)
@@ -314,6 +325,11 @@ def main(argv=None):
             report, skipped = book(source, output, logs,
                                    args.mode, engine, args.force)
             logging.info("%s %s", "Bỏ qua" if skipped else "Đã xuất", report["status"])
+            key = report["settings"]["pdf_sha256"]
+            if key in seen:
+                duplicates.append({"pdf": str(relative), "same_as": seen[key]})
+                logging.warning("Trùng nội dung: %s và %s", relative, seen[key])
+            seen.setdefault(key, str(relative))
             reviews += report["status"] == "review"
             for item in report["pages"]:
                 if item["issues"]:
@@ -324,6 +340,9 @@ def main(argv=None):
             failures.append({"pdf": str(relative), "page": None, "error": str(exc)})
             logging.exception("Không thể chuyển %s", relative)
         write_json(logs / "failed-pages.json", failures)
+        write_json(logs / "duplicates.json", duplicates)
+        eta = (time.monotonic() - started) * (len(sources) - index) / index
+        logging.info("%.0f%% | còn khoảng %.0f giây", 100 * index / len(sources), eta)
     logging.info("Hoàn tất %d sách | cần kiểm tra %d | lỗi %d | %s",
                  len(sources) - errors, reviews, errors, outputs)
     return 1 if errors else 0

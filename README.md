@@ -345,7 +345,9 @@ URIs. With `image_output="off"`, available figure descriptions still appear as
 text. A description cannot recover all the data in a chart. Scanned text may
 require OCR. Compare the result against the original before relying on it.
 
-### One-click batch conversion for Windows
+### One-click batch conversion for Windows and macOS
+
+On macOS, run **Setup-Mac.command** once, add PDFs to **~/KINDLE/PDF** and open **Convert-Books.command**. Use **Books.command** for the optional drag-and-drop window. Both platforms export linked chapters and an HTML review report. See the [setup guide](scripts/books/README.md).
 
 [Windows book converter and Vietnamese instructions](scripts/books/README.md) · [GitHub Actions builds](https://github.com/KenShinNguyen/opendataloader-pdf/actions/workflows/test-benchmark.yml)
 
