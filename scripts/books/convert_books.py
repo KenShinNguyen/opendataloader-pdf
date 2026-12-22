@@ -29,7 +29,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 7
+VERSION = 8
 NATIVE = "OPENDATALOADER_PDF_NATIVE"
 
 
@@ -310,7 +310,7 @@ def book(source, output, logs, mode, engine, force=False):
             # reliably represent superscripts or the order of table columns.
             with pdfium.PdfDocument(source) as original:
                 for item in reports:
-                    visual = {"check-formula", "check-table-order", "check-phrases",
+                    visual = {"check-formula", "check-table-order", "check-table-rows", "check-phrases",
                               "check-reading-order", "check-layout", "check-sentence", "check-paragraph-labels", "check-figures"}
                     if not visual.intersection(item["issues"]) and not set(item["repairs"]) - {"continuation", "paragraph-labels", "spacing", "split-words"}:
                         continue

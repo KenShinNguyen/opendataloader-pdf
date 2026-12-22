@@ -642,7 +642,8 @@ public class HtmlGenerator implements Closeable {
         for (int i = 0; i < chunks.size(); i++) {
             TextChunk chunk = chunks.get(i);
             String value = chunk.getValue();
-            if (i > 0 && !joined.get(i) && GeneratorUtils.needsChunkSeparator(stringBuilder, value)) {
+            if (i > 0 && !joined.get(i) && !GeneratorUtils.areFlush(chunks, i)
+                    && GeneratorUtils.needsChunkSeparator(stringBuilder, value)) {
                 stringBuilder.append(' ');
             }
             String style = getTextStyle(chunk);

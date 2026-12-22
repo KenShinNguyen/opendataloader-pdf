@@ -26,9 +26,11 @@ import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderCell;
 import org.verapdf.wcag.algorithms.entities.tables.tableBorders.TableBorderRow;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Detects tables drawn with horizontal rules only: the "booktabs" layout of
@@ -199,7 +201,231 @@ public class RuledTableProcessor extends AbstractTableProcessor {
                 result.add(table);
             }
         }
+        for (TableBorder table : detectRuledRows(contents, rules, bands)) {
+            // a table found in one or a few of the rows is a wrapped row taken for a table
+            if (result.stream().allMatch(found -> !overlap(found, table) || isPieceOf(found, table))) {
+                result.removeIf(found -> overlap(found, table));
+                result.add(table);
+            }
+        }
         return result;
+    }
+
+    private static boolean isPieceOf(TableBorder piece, TableBorder table) {
+        return piece.getTopY() <= table.getTopY() + SAME_Y_EPSILON
+            && piece.getBottomY() >= table.getBottomY() - SAME_Y_EPSILON
+            && piece.getTopY() - piece.getBottomY() < MAX_PIECE_RATIO * (table.getTopY() - table.getBottomY());
+    }
+
+    private static boolean overlap(TableBorder first, TableBorder second) {
+        return first.getBottomY() < second.getTopY() && first.getTopY() > second.getBottomY()
+            && first.getLeftX() < second.getRightX() && first.getRightX() > second.getLeftX();
+    }
+
+    /** Rules that part the rows of one table, at least this many. */
+    private static final int MIN_ROW_RULES = 3;
+    /** A table that fills less than this share of the ruled rows is only a piece of them. */
+    private static final double MAX_PIECE_RATIO = 0.6;
+    /** A row of wrapped cells is at most this many lines high. */
+    private static final int MAX_ROW_LINES = 14;
+    /** Column gaps shared by all rows are at least this many line heights wide. */
+    private static final double ROW_COLUMN_GAP_RATIO = 0.8;
+    /** Lines of one open row are less than this many line heights apart. */
+    private static final double OPEN_ROW_GAP_RATIO = 1.0;
+
+    /**
+     * Tables whose cells wrap over several lines, with a rule between the rows and nothing
+     * else drawn ("Narrowing a Search ... | buffalo and bison | Searches for citations
+     * ..."). The cells of a row are set on their own line spacing, so the lines of a row
+     * do not line up and the search for one-line rows above finds nothing. The rows are
+     * the bands between the rules, and the columns are the vertical gaps that every band
+     * shares. The first and the last row may be open: text above the first rule or below
+     * the last one that keeps to the same columns.
+     */
+    static List<TableBorder> detectRuledRows(List<IObject> contents, List<Rule> rules, List<double[]> bands) {
+        List<TableBorder> result = new ArrayList<>();
+        boolean[] seen = new boolean[rules.size()];
+        for (int start = 0; start < rules.size(); start++) {
+            if (seen[start]) {
+                continue;
+            }
+            Rule top = rules.get(start);
+            List<Rule> group = new ArrayList<>();
+            List<List<Line>> rows = new ArrayList<>();
+            group.add(top);
+            for (int next = start + 1; next < rules.size(); next++) {
+                Rule candidate = rules.get(next);
+                if (!top.hasSameEnds(candidate)) {
+                    continue;
+                }
+                List<Line> row = collectLines(contents, group.get(group.size() - 1).y, candidate.y, top.left, top.right);
+                if (row.isEmpty() || row.size() > MAX_ROW_LINES * 2 || containsProse(row, top.right - top.left)) {
+                    break;
+                }
+                seen[next] = true;
+                group.add(candidate);
+                rows.add(row);
+            }
+            Rule bottom = group.get(group.size() - 1);
+            // a tinted panel behind the whole table and lines between its columns are no figure
+            if (group.size() < MIN_ROW_RULES
+                || containsGraphics(contents, top.y, bottom.y, top.left, top.right, bands, true)) {
+                continue;
+            }
+            double[] columnEdges = sharedColumns(rows, top.left, top.right);
+            if (columnEdges == null) {
+                continue;
+            }
+            List<Line> above = openRow(collectLines(contents, top.y + MAX_FRAME_GAP, top.y, top.left, top.right),
+                top.y, columnEdges, true);
+            List<Line> below = openRow(collectLines(contents, bottom.y, bottom.y - MAX_FRAME_GAP, top.left, top.right),
+                bottom.y, columnEdges, false);
+            List<Double> rowEdges = new ArrayList<>();
+            for (Line line : above) {
+                widen(columnEdges, line);
+            }
+            for (Line line : below) {
+                widen(columnEdges, line);
+            }
+            if (!above.isEmpty()) {
+                rowEdges.add(above.stream().mapToDouble(line -> line.top).max().getAsDouble() + SAME_Y_EPSILON);
+            }
+            group.forEach(rule -> rowEdges.add(rule.y));
+            if (!below.isEmpty()) {
+                rowEdges.add(below.stream().mapToDouble(line -> line.bottom).min().getAsDouble() - SAME_Y_EPSILON);
+            }
+            result.add(plainGrid(top.pageNumber, rowEdges, columnEdges));
+        }
+        return result;
+    }
+
+    /** Column edges of the vertical gaps that no word of any row touches, or null when the rows are not a table. */
+    private static double[] sharedColumns(List<List<Line>> rows, double left, double right) {
+        List<double[]> covered = new ArrayList<>();
+        double height = 0;
+        for (List<Line> row : rows) {
+            for (Line line : row) {
+                height = Math.max(height, lineHeight(line));
+                line.words.forEach(word -> covered.add(word.clone()));
+            }
+        }
+        covered.sort(Comparator.comparingDouble(word -> word[0]));
+        List<double[]> columns = new ArrayList<>();
+        for (double[] word : covered) {
+            double[] last = columns.isEmpty() ? null : columns.get(columns.size() - 1);
+            if (last != null && word[0] - last[1] < ROW_COLUMN_GAP_RATIO * height) {
+                last[1] = Math.max(last[1], word[1]);
+            } else {
+                columns.add(word);
+            }
+        }
+        if (columns.size() < 2) {
+            return null;
+        }
+        double[] edges = new double[columns.size() + 1];
+        // text may start a little outside the rules; its first letter must not be cut off
+        edges[0] = Math.min(left, columns.get(0)[0] - SAME_Y_EPSILON);
+        for (int column = 1; column < columns.size(); column++) {
+            edges[column] = (columns.get(column - 1)[1] + columns.get(column)[0]) / 2;
+        }
+        edges[columns.size()] = Math.max(right, columns.get(columns.size() - 1)[1] + SAME_Y_EPSILON);
+        boolean wrapped = false;
+        int[] filledRows = new int[columns.size()];
+        for (List<Line> row : rows) {
+            int[] lines = new int[columns.size()];
+            for (Line line : row) {
+                boolean[] filled = filledColumns(line, edges);
+                for (int column = 0; column < filled.length; column++) {
+                    lines[column] += filled[column] ? 1 : 0;
+                }
+            }
+            int filled = 0;
+            int most = 0;
+            for (int column = 0; column < lines.length; column++) {
+                filled += lines[column] > 0 ? 1 : 0;
+                filledRows[column] += lines[column] > 0 ? 1 : 0;
+                most = Math.max(most, lines[column]);
+            }
+            if (lines[0] == 0 || filled < 2 || most > MAX_ROW_LINES) {
+                return null;
+            }
+            wrapped |= most > 1;
+        }
+        for (int filled : filledRows) {
+            if (2 * filled < rows.size()) {
+                return null;
+            }
+        }
+        return wrapped ? edges : null;
+    }
+
+    /**
+     * The lines of a row that has no rule on its outer side: next to the rule, close to
+     * each other, every word inside one column. Its first line has two or more cells; a
+     * title above the table has one.
+     */
+    private static List<Line> openRow(List<Line> lines, double ruleY, double[] columnEdges, boolean above) {
+        List<Line> row = new ArrayList<>();
+        double edge = ruleY;
+        for (int step = 0; step < lines.size() && row.size() < 2 * MAX_ROW_LINES; step++) {
+            Line line = lines.get(above ? lines.size() - 1 - step : step);
+            double gap = above ? line.bottom - edge : edge - line.top;
+            double limit = lineHeight(line) * (row.isEmpty() ? OPEN_HEADER_GAP_RATIO : OPEN_ROW_GAP_RATIO);
+            boolean inside = line.segments.stream()
+                .allMatch(cell -> columnAt(cell[0], columnEdges) == columnAt(cell[1], columnEdges));
+            if (gap > limit || !inside) {
+                break;
+            }
+            row.add(line);
+            edge = above ? Math.max(edge, line.top) : Math.min(edge, line.bottom);
+        }
+        if (above) {
+            while (!row.isEmpty() && filledCount(row.get(row.size() - 1), columnEdges) < 2) {
+                row.remove(row.size() - 1);
+            }
+        } else if (!row.isEmpty() && filledCount(row.get(0), columnEdges) < 2) {
+            row.clear();
+        }
+        return row;
+    }
+
+    private static void widen(double[] columnEdges, Line line) {
+        int last = columnEdges.length - 1;
+        for (double[] word : line.words) {
+            columnEdges[0] = Math.min(columnEdges[0], word[0] - SAME_Y_EPSILON);
+            columnEdges[last] = Math.max(columnEdges[last], word[1] + SAME_Y_EPSILON);
+        }
+    }
+
+    private static int filledCount(Line line, double[] columnEdges) {
+        int count = 0;
+        for (boolean filled : filledColumns(line, columnEdges)) {
+            count += filled ? 1 : 0;
+        }
+        return count;
+    }
+
+    private static TableBorder plainGrid(Integer pageNumber, List<Double> rowEdges, double[] columnEdges) {
+        int rowCount = rowEdges.size() - 1;
+        int columnCount = columnEdges.length - 1;
+        TableBorder table = new TableBorder(rowCount, columnCount);
+        table.setBoundingBox(new BoundingBox(pageNumber, columnEdges[0], rowEdges.get(rowCount),
+            columnEdges[columnCount], rowEdges.get(0)));
+        for (int row = 0; row < rowCount; row++) {
+            TableBorderRow tableRow = new TableBorderRow(row, columnCount, 0L);
+            tableRow.setBoundingBox(new BoundingBox(pageNumber, columnEdges[0], rowEdges.get(row + 1),
+                columnEdges[columnCount], rowEdges.get(row)));
+            table.getRows()[row] = tableRow;
+            for (int column = 0; column < columnCount; column++) {
+                TableBorderCell cell = new TableBorderCell(row, column, 1, 1, 0L);
+                cell.setSemanticType(row == 0 ? SemanticType.TABLE_HEADER : SemanticType.TABLE_CELL);
+                cell.setBoundingBox(new BoundingBox(pageNumber, columnEdges[column], rowEdges.get(row + 1),
+                    columnEdges[column + 1], rowEdges.get(row)));
+                tableRow.getCells()[column] = cell;
+            }
+        }
+        table.calculateCoordinatesUsingBoundingBoxesOfRowsAndColumns();
+        return table;
     }
 
     /**
@@ -218,26 +444,139 @@ public class RuledTableProcessor extends AbstractTableProcessor {
             cells.add(gridCells(line, found));
         }
         for (int start = 0; start < lines.size(); ) {
-            int end = start + 1;
-            if (cells.get(start) != null) {
-                while (end < lines.size() && cells.get(end) != null
-                    && lines.get(end - 1).bottom - lines.get(end).top
-                        <= ALIGNED_MAX_ROW_GAP_RATIO * lineHeight(lines.get(end))
-                    && sameColumns(cells.get(start), cells.get(end))) {
-                    end++;
-                }
-            }
-            if (end - start < ALIGNED_MIN_ROWS) {
-                start++;
-                continue;
-            }
-            TableBorder table = buildAlignedGrid(lines, cells, start, end);
+            GridRows rows = cells.get(start) == null ? null : gridRows(lines, cells, start, found);
+            GridRows below = rows == null || start + 1 >= lines.size() || cells.get(start + 1) == null
+                ? null : gridRows(lines, cells, start + 1, found);
+            // A header set wider than its column stops the rows below it early; it is then
+            // no guide to the columns.
+            TableBorder table = rows == null || !rows.isGrid() || (below != null && below.isGrid() && below.end > rows.end)
+                ? null : buildAlignedGrid(lines, rows.spans, start, rows.end);
             if (table != null) {
                 result.add(table);
+                start = rows.end;
+            } else {
+                start++;
             }
-            start = end;
         }
         return result;
+    }
+
+    /** The rows of a possible grid from its first line on, and the columns they give. */
+    private static final class GridRows {
+        double[][] spans;
+        int start;
+        int end;
+        /** Rows with a cell in every column, and those of them on the edges of the first row's cells. */
+        int fullRows = 1;
+        int alignedRows = 1;
+
+        boolean isGrid() {
+            return alignedRows >= ALIGNED_MIN_ROWS && fullRows >= MIN_FULL_ROWS_RATIO * (end - start);
+        }
+    }
+
+    /**
+     * Rows with every cell fix the columns; rows with some cells empty may stand between
+     * and after them, as long as each cell keeps to one of those columns.
+     */
+    private static GridRows gridRows(List<Line> lines, List<List<double[]>> cells, int start, List<TableBorder> found) {
+        GridRows rows = new GridRows();
+        double[][] spans = cells.get(start).stream().map(double[]::clone).toArray(double[][]::new);
+        rows.spans = spans;
+        rows.start = start;
+        rows.end = start + 1;
+        while (rows.end < lines.size() && lines.get(rows.end - 1).bottom - lines.get(rows.end).top
+                <= ALIGNED_MAX_ROW_GAP_RATIO * lineHeight(lines.get(rows.end))) {
+            double[][] row = fitRow(lines.get(rows.end), spans, found);
+            if (cells.get(rows.end) != null && sameColumns(cells.get(start), cells.get(rows.end))) {
+                row = cells.get(rows.end).toArray(new double[0][]);
+                rows.alignedRows++;
+            }
+            if (row == null) {
+                break;
+            }
+            rows.fullRows += Arrays.stream(row).allMatch(Objects::nonNull) ? 1 : 0;
+            for (int column = 0; column < spans.length; column++) {
+                if (row[column] != null) {
+                    spans[column][0] = Math.min(spans[column][0], row[column][0]);
+                    spans[column][1] = Math.max(spans[column][1], row[column][1]);
+                }
+            }
+            rows.end++;
+        }
+        return rows;
+    }
+
+    /** At least this share of an aligned grid's rows must have a cell in every column. */
+    private static final double MIN_FULL_ROWS_RATIO = 0.4;
+
+    /**
+     * The line's cells by column of the grid, null where the row is empty, or null when the
+     * line is no row of it: it has two or more cells, each over one column only, at least
+     * half of them on the column's edge.
+     */
+    private static double[][] fitRow(Line line, double[][] spans, List<TableBorder> found) {
+        List<double[]> cells = lineCells(line, found);
+        double[][] row = cells == null ? null : fitCells(cells, spans);
+        if (row != null || insideTable(line, found)) {
+            return row;
+        }
+        // A long cell can come close to the next one: part the words where a column starts.
+        List<double[]> parted = new ArrayList<>();
+        int previous = -1;
+        for (double[] word : line.words) {
+            int column = spans.length - 1;
+            while (column > 0 && word[0] < spans[column][0] - ALIGNED_TOLERANCE) {
+                column--;
+            }
+            if (column == previous) {
+                parted.get(parted.size() - 1)[1] = word[1];
+            } else {
+                if (previous >= 0 && word[0] - parted.get(parted.size() - 1)[1] < MIN_PARTED_GAP_RATIO * lineHeight(line)) {
+                    return null;
+                }
+                parted.add(word.clone());
+                previous = column;
+            }
+        }
+        return fitCells(parted, spans);
+    }
+
+    /** A gap where a known column starts is a cell gap from this many line heights on. */
+    private static final double MIN_PARTED_GAP_RATIO = 0.5;
+
+    private static double[][] fitCells(List<double[]> cells, double[][] spans) {
+        if (cells.size() < 2 || cells.size() > spans.length) {
+            return null;
+        }
+        double[][] row = new double[spans.length][];
+        int aligned = 0;
+        int previous = -1;
+        for (double[] cell : cells) {
+            int column = -1;
+            for (int index = 0; index < spans.length; index++) {
+                if (cell[0] < spans[index][1] + ALIGNED_TOLERANCE && cell[1] > spans[index][0] - ALIGNED_TOLERANCE) {
+                    if (column >= 0) {
+                        return null;
+                    }
+                    column = index;
+                }
+            }
+            if (column <= previous) {
+                return null;
+            }
+            previous = column;
+            row[column] = cell;
+            if (Math.abs(cell[0] - spans[column][0]) <= ALIGNED_TOLERANCE
+                || Math.abs(cell[1] - spans[column][1]) <= ALIGNED_TOLERANCE) {
+                aligned++;
+            }
+        }
+        return 2 * aligned >= cells.size() ? row : null;
+    }
+
+    private static boolean insideTable(Line line, List<TableBorder> found) {
+        return found.stream().anyMatch(table -> line.top > table.getBottomY() && line.bottom < table.getTopY());
     }
 
     private static double lineHeight(Line line) {
@@ -246,10 +585,14 @@ public class RuledTableProcessor extends AbstractTableProcessor {
 
     /** The line's cells as {left, right}, or null when it is not a grid row. */
     private static List<double[]> gridCells(Line line, List<TableBorder> found) {
-        for (TableBorder table : found) {
-            if (line.top > table.getBottomY() && line.bottom < table.getTopY()) {
-                return null;
-            }
+        List<double[]> cells = lineCells(line, found);
+        return cells == null || cells.size() < ALIGNED_MIN_COLUMNS ? null : cells;
+    }
+
+    /** The line's short cells as {left, right}, or null when one is too wide or a table holds the line. */
+    private static List<double[]> lineCells(Line line, List<TableBorder> found) {
+        if (insideTable(line, found)) {
+            return null;
         }
         double height = lineHeight(line);
         List<double[]> cells = new ArrayList<>();
@@ -260,9 +603,6 @@ public class RuledTableProcessor extends AbstractTableProcessor {
             } else {
                 cells.add(new double[]{word[0], word[1]});
             }
-        }
-        if (cells.size() < ALIGNED_MIN_COLUMNS) {
-            return null;
         }
         for (double[] cell : cells) {
             if (cell[1] - cell[0] > ALIGNED_MAX_CELL_WIDTH_RATIO * height) {
@@ -286,17 +626,8 @@ public class RuledTableProcessor extends AbstractTableProcessor {
         return true;
     }
 
-    private static TableBorder buildAlignedGrid(List<Line> lines, List<List<double[]>> cells, int start, int end) {
-        int columnCount = cells.get(start).size();
-        // column extents over the data rows
-        double[][] spans = new double[columnCount][];
-        for (int row = start; row < end; row++) {
-            for (int column = 0; column < columnCount; column++) {
-                double[] cell = cells.get(row).get(column);
-                spans[column] = spans[column] == null ? cell.clone()
-                    : new double[]{Math.min(spans[column][0], cell[0]), Math.max(spans[column][1], cell[1])};
-            }
-        }
+    private static TableBorder buildAlignedGrid(List<Line> lines, double[][] spans, int start, int end) {
+        int columnCount = spans.length;
         // a header line just above with one cell per column, each between its neighbours
         int first = start;
         if (start > 0) {
@@ -309,6 +640,9 @@ public class RuledTableProcessor extends AbstractTableProcessor {
                     double center = (header.get(column)[0] + header.get(column)[1]) / 2;
                     fits &= (column == 0 || center > spans[column - 1][1])
                         && (column == columnCount - 1 || center < spans[column + 1][0]);
+                    // a header reaching over the cells of the next column cannot share its edge
+                    fits &= column == 0 || Math.min(spans[column][0], header.get(column)[0])
+                        > Math.max(spans[column - 1][1], header.get(column - 1)[1]);
                 }
                 if (fits) {
                     first = start - 1;
@@ -332,30 +666,13 @@ public class RuledTableProcessor extends AbstractTableProcessor {
             columnEdges[column] = (spans[column - 1][1] + spans[column][0]) / 2;
         }
         columnEdges[columnCount] = right;
-        int rowCount = end - first;
-        double[] rowEdges = new double[rowCount + 1];
-        rowEdges[0] = lines.get(first).top + SAME_Y_EPSILON;
-        for (int row = 1; row < rowCount; row++) {
-            rowEdges[row] = (lines.get(first + row - 1).bottom + lines.get(first + row).top) / 2;
+        List<Double> rowEdges = new ArrayList<>();
+        rowEdges.add(lines.get(first).top + SAME_Y_EPSILON);
+        for (int row = first + 1; row < end; row++) {
+            rowEdges.add((lines.get(row - 1).bottom + lines.get(row).top) / 2);
         }
-        rowEdges[rowCount] = lines.get(end - 1).bottom - SAME_Y_EPSILON;
-        Integer pageNumber = lines.get(first).chunks.get(0).getPageNumber();
-        TableBorder table = new TableBorder(rowCount, columnCount);
-        table.setBoundingBox(new BoundingBox(pageNumber, left, rowEdges[rowCount], right, rowEdges[0]));
-        for (int row = 0; row < rowCount; row++) {
-            TableBorderRow tableRow = new TableBorderRow(row, columnCount, 0L);
-            tableRow.setBoundingBox(new BoundingBox(pageNumber, left, rowEdges[row + 1], right, rowEdges[row]));
-            table.getRows()[row] = tableRow;
-            for (int column = 0; column < columnCount; column++) {
-                TableBorderCell cell = new TableBorderCell(row, column, 1, 1, 0L);
-                cell.setSemanticType(row == 0 ? SemanticType.TABLE_HEADER : SemanticType.TABLE_CELL);
-                cell.setBoundingBox(new BoundingBox(pageNumber, columnEdges[column], rowEdges[row + 1],
-                    columnEdges[column + 1], rowEdges[row]));
-                tableRow.getCells()[column] = cell;
-            }
-        }
-        table.calculateCoordinatesUsingBoundingBoxesOfRowsAndColumns();
-        return table;
+        rowEdges.add(lines.get(end - 1).bottom - SAME_Y_EPSILON);
+        return plainGrid(lines.get(first).chunks.get(0).getPageNumber(), rowEdges, columnEdges);
     }
 
     /**

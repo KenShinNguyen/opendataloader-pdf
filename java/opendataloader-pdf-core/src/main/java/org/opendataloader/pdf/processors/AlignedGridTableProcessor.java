@@ -27,8 +27,9 @@ import java.util.SortedSet;
  * Borderless tables found from text alignment alone: runs of lines made of short,
  * column-aligned cells (see {@link RuledTableProcessor#detectAlignedGrids}). Runs after
  * the other table processors. A table they found wins, with its fuller header, unless
- * it has fewer columns than the grid over the same rows: then it merged columns the
- * alignment keeps apart, and the grid replaces it.
+ * it has fewer columns than the grid over the same rows (then it merged columns the
+ * alignment keeps apart) or as many columns but fewer rows (then it stopped at a row
+ * with an empty cell): the grid replaces it.
  */
 public class AlignedGridTableProcessor extends AbstractTableProcessor {
 
@@ -47,9 +48,15 @@ public class AlignedGridTableProcessor extends AbstractTableProcessor {
                         overlapping.add(table);
                     }
                 }
+                int rows = 0;
+                for (TableBorder table : overlapping) {
+                    rows += table.getNumberOfRows();
+                }
                 boolean replaces = true;
                 for (TableBorder table : overlapping) {
-                    replaces &= !table.isTextBlock() && table.getNumberOfColumns() < grid.getNumberOfColumns();
+                    replaces &= !table.isTextBlock() && (table.getNumberOfColumns() < grid.getNumberOfColumns()
+                        || (table.getNumberOfColumns() == grid.getNumberOfColumns()
+                            && rows < grid.getNumberOfRows() && coversRows(grid, table)));
                 }
                 if (replaces) {
                     existing.removeAll(overlapping);
@@ -57,6 +64,12 @@ public class AlignedGridTableProcessor extends AbstractTableProcessor {
                 }
             }
         }
+    }
+
+    /** Whether the grid holds every row of the table: it then only adds the rows the table missed. */
+    private static boolean coversRows(TableBorder grid, TableBorder table) {
+        double rowHeight = (table.getTopY() - table.getBottomY()) / table.getNumberOfRows();
+        return grid.getTopY() >= table.getTopY() - rowHeight / 2 && grid.getBottomY() <= table.getBottomY() + rowHeight / 2;
     }
 
     @Override

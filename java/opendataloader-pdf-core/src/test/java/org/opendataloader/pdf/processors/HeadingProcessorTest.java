@@ -316,4 +316,28 @@ public class HeadingProcessorTest {
         assertThat(HeadingProcessor.isTitleCase("Notes:")).isFalse();
         assertThat(HeadingProcessor.isTitleCase("This Line Has Far Too Many Words To Be A Title")).isFalse();
     }
+
+    @Test
+    public void smallPrintIsNotAHeading() {
+        TextNodeStatistics statistics = bodyOfSize(11.0);
+
+        assertThat(HeadingProcessor.isSmallPrint(textNodeOfSize("Source: National Bureau of Statistics", 8.0), statistics)).isTrue();
+        assertThat(HeadingProcessor.isSmallPrint(textNodeOfSize("15 https://www.example.org/content/5524", 8.0), statistics)).isTrue();
+        assertThat(HeadingProcessor.isSmallPrint(textNodeOfSize("146 | Soil Erosion and Conservation", 8.0), statistics)).isTrue();
+        assertThat(HeadingProcessor.isSmallPrint(textNodeOfSize("Methods", 11.0), statistics)).isFalse();
+    }
+
+    @Test
+    public void aLongPlainNoteIsNotAHeading() {
+        TextNodeStatistics statistics = bodyOfSize(10.0);
+        SemanticParagraph note = textNodeOfSize("2. Content in this section is adapted from an encyclopedia entry about", 12.0);
+        for (int i = 1; i < 4; i++) {
+            note.add(new TextLine(new TextChunk(new BoundingBox(0, 10.0, 30.0 - 14 * i, 20.0, 40.0 - 14 * i),
+                "checking the facts that writers use, and it is used under a free licence that names them.",
+                "Font1", 12.0, 400, 0, 30.0 - 14 * i, new double[]{0.0}, null, 0)));
+        }
+
+        assertThat(HeadingProcessor.isLongPlainText(note, statistics)).isTrue();
+        assertThat(HeadingProcessor.isLongPlainText(textNodeOfSize("Checking Facts", 12.0), statistics)).isFalse();
+    }
 }

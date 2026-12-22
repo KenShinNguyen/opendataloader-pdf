@@ -25,6 +25,8 @@ import org.verapdf.wcag.algorithms.semanticalgorithms.containers.StaticContainer
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests for {@link GeneratorUtils}'s line-join logic, used by every {@link OutputType}
@@ -87,8 +89,8 @@ class GeneratorUtilsTest {
         assertJoinedText("in to", "in", run("to", 20, 10, "Body"));
         assertJoinedText("b y", "b ", run("y", 20, 10, "Body"));
         assertJoinedText("b y", "b", run("y", 22, 10, "Body"));
-        assertJoinedText("b y", "b", run("y", 20, 15, "Body"));
-        assertJoinedText("b y", "b", run("y", 20, 10, "Italic"));
+        assertJoinedText("by", "b", run("y", 20, 15, "Body"));
+        assertJoinedText("by", "b", run("y", 20, 10, "Italic"));
         assertJoinedText("b y", "b", new TextChunk("y"));
         assertJoinedText("Hà Nội", "Hà", run("Nội", 20, 10, "Body"));
     }
@@ -487,5 +489,25 @@ class GeneratorUtilsTest {
         String text = GeneratorUtils.getTextFromLines(List.of(line1, line2), OutputType.JSON);
 
         assertEquals("See https://www.chainalysis.com/ko/blog/2023-report for details.", text);
+    }
+
+    private static TextChunk sized(String value, double left, double right, double size) {
+        TextChunk chunk = new TextChunk(new BoundingBox(0, left, 0, right, size), value, size, 0);
+        chunk.adjustSymbolEndsToBoundingBox(null);
+        return chunk;
+    }
+
+    @Test
+    void flushChunksNeedNoSpace() {
+        assertTrue(GeneratorUtils.areFlush(List.of(sized("r", 0, 5, 10), sized("1", 5.2, 8, 7)), 1), "subscript");
+        assertTrue(GeneratorUtils.areFlush(List.of(sized("\u201c", 0, 5, 10), sized("Coffee", 5, 40, 10)), 1), "quote");
+        assertFalse(GeneratorUtils.areFlush(List.of(sized("r", 0, 5, 10), sized("is", 7.5, 15, 10)), 1), "word gap");
+    }
+
+    @Test
+    void noteNumbersStayApartFromFiguresAndFromTheirNote() {
+        assertFalse(GeneratorUtils.areFlush(List.of(sized("Figure 2.10", 0, 50, 10), sized("23", 50, 57, 6)), 1));
+        assertFalse(GeneratorUtils.areFlush(List.of(sized("1", 0, 3, 6), sized("The idea of", 3, 50, 10)), 1));
+        assertTrue(GeneratorUtils.areFlush(List.of(sized("73.", 0, 15, 10), sized("21", 15, 25, 10)), 1), "one number");
     }
 }

@@ -532,4 +532,92 @@ class RuledTableProcessorTest {
         assertEquals(1, tables.size());
         assertEquals(4, tables.get(0).getNumberOfRows());
     }
+
+    /** Rows of wrapped cells of different heights, parted by rules only; the last row is open. */
+    private static List<IObject> ruledRows() {
+        List<IObject> contents = new ArrayList<>();
+        for (double y : new double[]{700, 630, 560, 490}) {
+            contents.add(rule(y));
+        }
+        for (int row = 0; row < 4; row++) {
+            double top = 688 - 70 * row;
+            String[] use = {"Narrowing", "Use when one term", "gives too many", "hits, most of", "them irrelevant"};
+            for (int i = 0; i < use.length; i++) {
+                contents.add(text(use[i], 105, top - 12 * i));
+            }
+            contents.add(text("buffalo or bison", 220, top));
+            contents.add(text("Searches either", 320, top));
+        }
+        return contents;
+    }
+
+    @Test
+    void detectsWrappedRowsPartedByRules() {
+        List<TableBorder> tables = RuledTableProcessor.detectTables(ruledRows());
+
+        assertEquals(1, tables.size());
+        assertEquals(4, tables.get(0).getNumberOfRows(), "the open row below the last rule belongs to the table");
+        assertEquals(3, tables.get(0).getNumberOfColumns());
+    }
+
+    @Test
+    void aTintedPanelBehindTheRowsIsNotAFigure() {
+        List<IObject> contents = ruledRows();
+        contents.add(0, new LineChunk(0, 250, 400, 250, 705, 310));
+
+        assertEquals(1, RuledTableProcessor.detectTables(contents).size());
+    }
+
+    @Test
+    void proseBetweenRepeatedRulesIsNotATable() {
+        List<IObject> contents = new ArrayList<>();
+        for (double y : new double[]{700, 660, 620, 580}) {
+            contents.add(rule(y));
+        }
+        for (int row = 0; row < 3; row++) {
+            contents.add(text("A quotation set between two rules across the page", 105, 688 - 40 * row));
+            contents.add(text("and it goes on over a second line of plain text.", 105, 676 - 40 * row));
+        }
+
+        assertTrue(RuledTableProcessor.detectTables(contents).isEmpty());
+    }
+
+    @Test
+    void rowsWithEmptyCellsStayInTheAlignedGrid() {
+        List<IObject> contents = alignedGrid(false);
+        contents.add(text("5", 100, 628));
+        contents.add(text("4 ml", 300, 628));
+        contents.add(text("6", 100, 613));
+        contents.add(text("9 ml", 200, 613));
+        contents.add(text("8 ml", 300, 613));
+
+        List<TableBorder> tables = RuledTableProcessor.detectAlignedGrids(contents, new ArrayList<>());
+
+        assertEquals(1, tables.size());
+        assertEquals(7, tables.get(0).getNumberOfRows());
+        assertEquals(3, tables.get(0).getNumberOfColumns());
+    }
+
+    /** A header reaching over the next column's cells must not end the grid at the first row with an empty cell. */
+    @Test
+    void aHeaderWiderThanItsColumnDoesNotSplitTheGrid() {
+        List<IObject> contents = new ArrayList<>();
+        contents.add(text("Category", 100, 705));
+        contents.add(text("Dewey Decimal", 160, 705));
+        contents.add(text("Category", 270, 705));
+        String[][] rows = {{"Music", "780-789", "Law"}, {"Arts", "700-799", "Maps"}, {"History: General and", null, "Science"},
+            {"Old World", "930-999", "Medicine"}, {"Religion", "200-299", "Naval"}};
+        for (int i = 0; i < rows.length; i++) {
+            contents.add(text(rows[i][0], 90, 688 - 15 * i));
+            if (rows[i][1] != null) {
+                contents.add(text(rows[i][1], 200, 688 - 15 * i));
+            }
+            contents.add(text(rows[i][2], 270, 688 - 15 * i));
+        }
+
+        List<TableBorder> tables = RuledTableProcessor.detectAlignedGrids(contents, new ArrayList<>());
+
+        assertEquals(1, tables.size());
+        assertEquals(5, tables.get(0).getNumberOfRows());
+    }
 }

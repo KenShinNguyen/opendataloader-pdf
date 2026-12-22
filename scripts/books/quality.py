@@ -3,6 +3,7 @@ from collections import Counter
 import ctypes
 from dataclasses import dataclass
 import html
+from itertools import pairwise
 from pathlib import Path
 import re
 import runpy
@@ -77,6 +78,7 @@ class Reference:
     formula: bool
     printed_page: int | None = None
     top: str = ""
+    rows: tuple = ()
 
 
 def strip_page_numbers(refs):
@@ -171,6 +173,90 @@ def visible_text(page, textpage):
     return re.sub(r"(?:[ \t]*\r?\n)+", "\r\n", "".join(kept)).strip()
 
 
+def cells(textpage):
+    """Text lines from top to bottom, each as [size, middle, [left, right, text], ...]."""
+    raw = pdfium.raw
+    box = [ctypes.c_double() for _ in range(4)]
+    chars = []
+    for i in range(min(textpage.count_chars(), 12000)):
+        value = raw.FPDFText_GetUnicode(textpage, i)
+        if value <= 32 or value == 0xA0 or raw.FPDFText_GetCharAngle(textpage, i) > .1:
+            continue
+        x, y = ctypes.c_double(), ctypes.c_double()
+        if not raw.FPDFText_GetCharBox(textpage, i, *box) or not raw.FPDFText_GetCharOrigin(textpage, i, x, y):
+            continue
+        chars.append((y.value, box[0].value, box[1].value, box[3].value - box[2].value, chr(value)))
+    chars.sort(key=lambda c: -c[0])
+    lines = []
+    for char in chars:
+        if not lines or lines[-1][-1][0] - char[0] > 2:
+            lines.append([])
+        lines[-1].append(char)
+    result = []
+    for line in lines:
+        # The font size can be 1 with the scale in the text matrix: glyph boxes tell the real one.
+        size = max(max(c[3] for c in line) * 1.3, 5)
+        row = [size, line[0][0]]
+        for _, left, right, _, value in sorted(line, key=lambda c: c[1]):
+            if len(row) > 2 and left - row[-1][1] < size * 1.2:
+                space = " " if left - row[-1][1] > size * .22 else ""
+                row[-1][1:] = [max(right, row[-1][1]), row[-1][2] + space + value]
+            else:
+                row.append([left, right, value])
+        result.append(row)
+    return result
+
+
+def aligned_rows(lines):
+    """Rows of three or more short cells that line up, whether or not the page draws a grid."""
+    found, seen = [], set()
+    for start, first in enumerate(lines):
+        columns = first[2:]
+        if len(columns) < 3 or any(c[1] - c[0] > 14 * first[0] for c in columns) or start in seen:
+            continue
+        rows = [first]
+        for n, (above, line) in enumerate(pairwise(lines[start:]), start + 1):
+            row = line[2:]
+            fits = [[k for k, c in enumerate(columns) if a[0] < c[1] + 2 and a[1] > c[0] - 2] for a in row]
+            if above[1] - line[1] > 3.5 * line[0] or any(len(k) > 1 for k in fits) or not any(fits):
+                break
+            if len(row) == len(columns) and all(
+                    min(abs(a[0] - c[0]), abs(a[1] - c[1])) < 3 for a, c in zip(row, columns)):
+                rows.append(line)
+                seen.add(n)
+        # Long three-column lists are an index or a glossary, read down each column.
+        figures = sum(any(ch.isdigit() for ch in c[2]) for row in rows for c in row[2:])
+        if len(rows) >= 3 and (len(rows) <= 25 or figures * 3 >= len(rows)):
+            found += rows
+    return tuple(tuple(c[2] for c in row[2:]) for row in found)
+
+
+def lost_rows(rows, md):
+    """Rows of the page that are neither a table row nor a line of their own in the Markdown."""
+    def key(text):
+        return "".join(tokens(plain(text)))
+
+    html_row = re.compile(r"<tr\b.*?</tr>", re.S)
+    lines = html_row.sub("", md).splitlines()
+    prose = [key(line) for line in lines if not line.lstrip().startswith("|")]
+    tables = [key(row) for row in html_row.findall(md) + [line for line in lines if line.lstrip().startswith("|")]]
+    lost = []
+    for row in rows:
+        parts = [k for k in map(key, row) if k]
+        joined = "".join(parts)
+        if len(parts) < 3 or any(joined in line and len(line) <= 1.5 * len(joined) + 10 for line in prose):
+            continue
+        for line in tables:
+            at = 0
+            for part in parts:
+                at = line.find(part, at) + len(part) if at >= 0 and part in line[at:] else -1
+            if at >= 0:
+                break
+        else:
+            lost.append(" | ".join(row)[:140])
+    return lost
+
+
 def inspect_page(page):
     textpage = page.get_textpage()
     try:
@@ -178,6 +264,7 @@ def inspect_page(page):
         text = unicodedata.normalize("NFC", text)
         top = textpage.get_text_bounded(0, .93 * page.get_height(), page.get_width(), page.get_height())
         top = unicodedata.normalize("NFC", top.splitlines()[0].strip()) if top else ""
+        rows = aligned_rows(cells(textpage)) if not page.get_rotation() else ()
     finally:
         textpage.close()
     area = max(1, page.get_width() * page.get_height())
@@ -192,7 +279,7 @@ def inspect_page(page):
         kind = "image" if image_area else "no-text"
     else:
         kind = "mixed" if image_area > area * .1 else "text"
-    return Reference(text, kind, bool(FORMULA.search(text)), top=top)
+    return Reference(text, kind, bool(FORMULA.search(text)), top=top, rows=rows)
 
 
 def broken_sentences(source, result):
@@ -254,6 +341,10 @@ def assess(ref, md):
     table = "<table>" in md or bool(re.search(r"^\|[-:| ]+\|$", md, re.M))
     if table and len(original) >= 2 and original != extracted and not missing:
         issues.append("check-table-order")
+    # Words and numbers can all survive while the rows they belong to do not.
+    unaligned = lost_rows(ref.rows, md)
+    if len(unaligned) >= 3 and len(unaligned) * 3 >= len(ref.rows):
+        issues.append("check-table-rows")
     # Compare relative order of unique words, ignoring repeated labels and
     # footer numbers. Large jumps can reveal column interleaving.
     source_counts, result_counts = Counter(source), Counter(result)
@@ -291,7 +382,8 @@ def assess(ref, md):
         issues.append("image-only")
     if ref.kind == "scan" and not result:
         issues.append("needs-ocr")
-    return {"issues": issues, "sentence_gaps": gaps, "broken_lines": broken[:5], "broken_line_count": len(broken), "reference_words": len(source), "output_words": len(result),
+    return {"issues": issues, "sentence_gaps": gaps, "broken_lines": broken[:5], "broken_line_count": len(broken),
+            "lost_rows": unaligned[:5] if "check-table-rows" in issues else [], "reference_words": len(source), "output_words": len(result),
             "word_overlap": round(coverage, 4) if coverage is not None else None,
             "missing_negations": list(lost.elements()),
             "missing_passage": " ".join(longest[:30]) if len(longest) >= 6 else "",

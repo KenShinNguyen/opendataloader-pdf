@@ -206,4 +206,10 @@ class MarkdownListTest {
                 + "  1. Desire to belong\n"
                 + "  2. Desire to be right\n");
     }
+
+    /** The label can be reported as "2" while the text opens with "2. ". */
+    @Test
+    void theDelimiterIsNotWrittenTwice() {
+        assertThat(renderItem(NumberingStyleNames.ARABIC_NUMBERS, "2. To examine", 1)).isEqualTo("2. To examine");
+    }
 }
