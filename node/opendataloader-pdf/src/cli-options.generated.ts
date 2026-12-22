@@ -27,6 +27,7 @@ export function registerCliOptions(program: Command): void {
   program.option('--image-dir <value>', 'Directory for extracted images (applies only with --image-output external)');
   program.option('--pages <value>', 'Pages to extract (e.g., "1,3,5-7"). Default: all pages');
   program.option('--include-header-footer', 'Include page headers and footers in output');
+  program.option('--annotation-output <value>', 'Link addresses, form field values and comments in Markdown output. Values: off (leave out), inline (links on their own words, the rest listed under each page), list (everything listed under each page). Default: off');
   program.option('--detect-strikethrough', 'Detect strikethrough text and wrap with ~~ in Markdown output or <del></del> tag in HTML output (experimental)');
   program.option('--zip-output', 'Also pack each document\'s output files and its images folder into <name>.zip in the output folder');
   program.option('--hybrid <value>', 'Hybrid backend (requires a running server). Quick start: pip install "opendataloader-pdf[hybrid]" && opendataloader-pdf-hybrid --port 5002. For remote servers use --hybrid-url. Values: off (default), docling-fast, hancom-ai. Ignored when --use-struct-tree is set on a tagged PDF (structure tree takes precedence)');

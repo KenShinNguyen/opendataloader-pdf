@@ -517,11 +517,21 @@ public class HybridDocumentProcessor {
                 inputPdfName,
                 StaticContainers.getDocument().getArtifacts(pageNumber),
                 pageNumber,
-                config
+                config,
+                true
             );
             filteredContents.put(pageNumber, pageContents);
         }
 
+        // Same order as the local pipeline: read glyph names before falling back.
+        List<List<IObject>> pages = new ArrayList<>();
+        for (int pageNumber = 0; pageNumber < totalPages; pageNumber++) {
+            pages.add(filteredContents.get(pageNumber));
+        }
+        SmallCapRecovery.recover(DocumentProcessor.getParsedPdfPath(inputPdfName), StaticContainers.getPassword(), pages);
+        for (List<IObject> pageContents : pages) {
+            TextProcessor.replaceUndefinedCharacters(pageContents, config.getReplaceInvalidChars());
+        }
         return filteredContents;
     }
 

@@ -334,10 +334,18 @@ opendataloader_pdf.convert(
     format="markdown",
     use_struct_tree=True,
     include_header_footer=True,
+    annotation_output="inline",
     image_output="embedded",
     markdown_page_separator="<!-- Page %page-number% -->",
 )
 ```
+
+`annotation_output` adds what the PDF stores beside its page text: link addresses,
+form field values, comments and highlighted passages. With `"inline"`, a link goes
+onto its own words when they occur exactly once on the page, and everything else is
+listed under the page after a `<!-- PDF annotations: page N -->` marker. With
+`"list"`, the text stays untouched and everything is listed. Hidden annotations are
+skipped and password fields never show their value. The default is `"off"`.
 
 For merged table cells, add `markdown_with_html=True` in a viewer that supports
 HTML. Embedded images increase file size and require a viewer that accepts data

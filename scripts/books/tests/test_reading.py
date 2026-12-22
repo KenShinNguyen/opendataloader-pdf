@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from quality import Reference, assess
+from quality import Reference, assess, split_annotations
 from reading import join_prose, write_reading_files, write_report
 
 
@@ -40,6 +40,19 @@ class ReadingTests(unittest.TestCase):
             write_report(folder, "<script>", dict(page_count=2, chapters=parts, status="ok",
                                                 pages=[], document_checks={}))
             self.assertNotIn("<script>", (folder / "quality-report.html").read_text(encoding="utf-8"))
+
+    def test_annotations_stay_out_of_checks_and_sentences(self):
+        notes = "<!-- PDF annotations: page 1 -->\n\n**Links**\n\n- [A](<https://a.org>)"
+        bodies, found = split_annotations({1: "Text 1\n\n" + notes, 2: "Text 2"})
+        self.assertEqual(bodies, {1: "Text 1", 2: "Text 2"})
+        self.assertEqual(found, {1: notes})
+        text = ("<!-- PDF page 1 -->\n\n# A\n\nA sentence that\n\n" + notes
+                + "\n\n<!-- PDF page 2 -->\n\ncontinues here.")
+        with tempfile.TemporaryDirectory() as tmp:
+            parts = write_reading_files(Path(tmp), text, "Book")
+            chapter = (Path(tmp) / parts[0]["file"]).read_text(encoding="utf-8")
+        self.assertIn("A sentence that continues here.", chapter)
+        self.assertTrue(chapter.endswith(notes + "\n"))
 
     def test_ambiguous_hyphen(self):
         text = "A short-\n\n<!-- PDF page 2 -->\n\nterm tax"

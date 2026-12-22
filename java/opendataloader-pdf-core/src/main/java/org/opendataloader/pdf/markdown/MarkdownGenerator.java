@@ -38,6 +38,7 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -53,7 +54,10 @@ import java.util.regex.Pattern;
 public class MarkdownGenerator implements Closeable {
 
     protected static final Logger LOGGER = Logger.getLogger(MarkdownGenerator.class.getCanonicalName());
+    /** Where elements are written: straight to the output, or to a page held back for its annotations. */
     protected final java.io.Writer markdownWriter;
+    private final java.io.Writer output;
+    private final MarkdownAnnotations annotations;
     protected final String markdownFileName;
     protected int tableNesting = 0;
     protected boolean isImageSupported;
@@ -97,7 +101,10 @@ public class MarkdownGenerator implements Closeable {
     MarkdownGenerator(File inputPdf, Config config) throws IOException {
         String cutPdfFileName = inputPdf.getName();
         this.markdownFileName = config.getOutputFolder() + File.separator + cutPdfFileName.substring(0, cutPdfFileName.length() - 3) + "md";
-        this.markdownWriter = new FileWriter(markdownFileName, StandardCharsets.UTF_8);
+        this.annotations = Config.ANNOTATION_OUTPUT_OFF.equals(config.getAnnotationOutput())
+                ? null : new MarkdownAnnotations(config);
+        this.output = new FileWriter(markdownFileName, StandardCharsets.UTF_8);
+        this.markdownWriter = annotations == null ? output : new StringWriter();
         this.isImageSupported = !config.isImageOutputOff() && config.isGenerateMarkdown();
         this.markdownPageSeparator = config.getMarkdownPageSeparator();
         this.selectedPageNumbers = new HashSet<>(config.getPageNumbers());
@@ -111,7 +118,10 @@ public class MarkdownGenerator implements Closeable {
      */
     public MarkdownGenerator(java.io.Writer writer, Config config) {
         this.markdownFileName = null;
-        this.markdownWriter = writer;
+        this.annotations = Config.ANNOTATION_OUTPUT_OFF.equals(config.getAnnotationOutput())
+                ? null : new MarkdownAnnotations(config);
+        this.output = writer;
+        this.markdownWriter = annotations == null ? output : new StringWriter();
         this.isImageSupported = false;
         this.markdownPageSeparator = config.getMarkdownPageSeparator();
         this.selectedPageNumbers = new HashSet<>(config.getPageNumbers());
@@ -124,6 +134,9 @@ public class MarkdownGenerator implements Closeable {
 
     public void writeToMarkdown(List<List<IObject>> contents) {
         try {
+            if (annotations != null) {
+                annotations.read(StaticContainers.getFileName(), StaticContainers.getPassword(), selectedPageNumbers);
+            }
             boolean joinAcrossBreaks = markdownPageSeparator.isEmpty();
             List<IObject> flat = new ArrayList<>();
             for (int pageNumber = 0; pageNumber < StaticContainers.getDocument().getNumberOfPages(); pageNumber++) {
@@ -181,11 +194,20 @@ public class MarkdownGenerator implements Closeable {
                     }
                     writeContentsSeparator();
                 }
+                writeHeldPage(pageNumber);
             }
 
             LOGGER.log(Level.INFO, "Created {0}", markdownFileName);
         } catch (Exception e) {
             LOGGER.log(Level.WARNING, "Unable to create markdown output: " + e.getMessage());
+        }
+    }
+
+    private void writeHeldPage(int pageNumber) throws IOException {
+        if (annotations != null) {
+            StringBuffer page = ((StringWriter) markdownWriter).getBuffer();
+            output.write(annotations.apply(pageNumber, page.toString()));
+            page.setLength(0);
         }
     }
 
@@ -1270,8 +1292,8 @@ public class MarkdownGenerator implements Closeable {
 
     @Override
     public void close() throws IOException {
-        if (markdownWriter != null) {
-            markdownWriter.close();
+        if (output != null) {
+            output.close();
         }
     }
 }

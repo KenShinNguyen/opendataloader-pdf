@@ -39,6 +39,8 @@ PDF_IMAGES     = os.path.join(REPO_ROOT, "samples/pdf/pdfua-1-reference-suite-1-
 PDF_TABLES     = os.path.join(REPO_ROOT, "samples/pdf/issue-336-conto-economico-bialetti.pdf")
 PDF_STRUCTURED = os.path.join(REPO_ROOT, "samples/pdf/pdfua-1-reference-suite-1-1/PDFUA-Ref-2-08_BookChapter.pdf")
 PDF_PASSWORD      = os.path.join(REPO_ROOT, "samples/pdf/password-protected.pdf")
+PDF_ANNOTATIONS = os.path.join(
+    REPO_ROOT, "java/opendataloader-pdf-core/src/test/resources/annotations.pdf")
 PDF_STRIKETHROUGH = os.path.join(REPO_ROOT, "samples/pdf/strikethrough.pdf")
 # strikethrough.pdf carries a /StrikeOut markup annotation (no line in the page
 # content); TextDecorationProcessor reads these annotations.
@@ -71,7 +73,7 @@ STACK_TRACE_LEAK_MARKERS = (
 COVERED_OPTIONS = {
     "--format", "--output-dir", "--quiet", "--to-stdout", "--zip-output",
     "--password", "--keep-line-breaks", "--replace-invalid-chars",
-    "--pages", "--include-header-footer", "--detect-strikethrough",
+    "--pages", "--include-header-footer", "--annotation-output", "--detect-strikethrough",
     "--sanitize", "--content-safety-off", "--use-struct-tree",
     "--table-method", "--reading-order", "--threads",
     "--image-output", "--image-format", "--image-dir",
@@ -1144,6 +1146,22 @@ def main() -> None:
                 print("       [include-header-footer] missing output file(s)")
                 ok = False
             record("--include-header-footer", ok)
+
+    # ------------------------------------------------------------------
+    # --annotation-output
+    # ------------------------------------------------------------------
+    print("\n--- --annotation-output ---")
+    if not os.path.exists(PDF_ANNOTATIONS):
+        record("--annotation-output [SKIPPED: fixture missing]", None)
+    else:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = run_cli([PDF_ANNOTATIONS, "--annotation-output", "inline",
+                              "--format", "markdown", "--output-dir", tmpdir])
+            md_file = _find_file_by_ext(tmpdir, ".md")
+            ok = result.returncode == 0 and md_file is not None and assert_content(
+                "--annotation-output", md_file,
+                must_contain=["[project handbook](<https://example.org/handbook", "Full name: Nguyen Van An"])
+            record("--annotation-output inline", ok)
 
     # ------------------------------------------------------------------
     # --detect-strikethrough

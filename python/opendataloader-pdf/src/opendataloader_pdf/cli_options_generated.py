@@ -190,6 +190,15 @@ CLI_OPTIONS: List[Dict[str, Any]] = [
         "description": "Include page headers and footers in output",
     },
     {
+        "name": "annotation-output",
+        "python_name": "annotation_output",
+        "short_name": None,
+        "type": "string",
+        "required": False,
+        "default": "off",
+        "description": "Link addresses, form field values and comments in Markdown output. Values: off (leave out), inline (links on their own words, the rest listed under each page), list (everything listed under each page). Default: off",
+    },
+    {
         "name": "detect-strikethrough",
         "python_name": "detect_strikethrough",
         "short_name": None,

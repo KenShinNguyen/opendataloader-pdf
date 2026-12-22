@@ -161,6 +161,14 @@
       "description": "Include page headers and footers in output"
     },
     {
+      "name": "annotation-output",
+      "shortName": null,
+      "type": "string",
+      "required": false,
+      "default": "off",
+      "description": "Link addresses, form field values and comments in Markdown output. Values: off (leave out), inline (links on their own words, the rest listed under each page), list (everything listed under each page). Default: off"
+    },
+    {
       "name": "detect-strikethrough",
       "shortName": null,
       "type": "boolean",
