@@ -71,6 +71,12 @@ public final class HeadingHeuristics {
         return endsSentence(trimmed);
     }
 
+    /** Whether the text is longer than any heading and ends the way a sentence does. */
+    public static boolean isLongSentence(String text) {
+        String trimmed = text == null ? "" : text.trim();
+        return trimmed.length() > MAX_HEADING_LENGTH && endsSentence(trimmed);
+    }
+
     private static boolean endsSentence(String trimmed) {
         int end = trimmed.length();
         while (end > 0 && TRAILING_QUOTES.indexOf(trimmed.charAt(end - 1)) >= 0) {

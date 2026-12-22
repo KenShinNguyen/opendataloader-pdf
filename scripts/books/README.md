@@ -98,3 +98,11 @@ Chạy lại ở chế độ FULL để có ảnh đối chiếu tại các tran
 - `merged-cells` tách ô gộp thành từng hàng khi mỗi đoạn trong ô nằm ngang với nhãn hàng của nó. `list-continuation` nối mục danh sách bị cắt ở cuối cột với phần còn lại. `caption-order` đặt chú thích hình về đúng hình.
 - `bullet-heading` giữ mục danh sách mở đầu bằng chữ đậm là mục danh sách, không thành tiêu đề.
 - Trang được trích xuất lại không còn mang tiêu đề đầu trang và thông báo bản quyền lặp vào nội dung.
+
+### Cột, bảng và khoảng trắng trong phiên bản 8
+
+- Trang và mục lục nhiều cột được đọc hết từng cột, kể cả khi giữa các mục có khoảng trống lớn.
+- Bảng không có đường kẻ, hoặc chỉ có đường ngang giữa các hàng, được nhận khi các ô thẳng cột. Hàng có ô trống và ô nhiều dòng vẫn nằm trong bảng.
+- `check-table-rows` báo trang có các ô thẳng hàng trong PDF nhưng Markdown không còn giữ chúng cùng hàng. Trang đó được kèm ảnh để đối chiếu, các hàng bị mất được ghi trong báo cáo.
+- Không thêm khoảng trắng ở chỗ PDF in liền, ví dụ chỉ số dưới (`r1`), dấu ngoặc kép và số thập phân bị đổi phông.
+- Ghi chú cuối trang, dòng nguồn, nhãn hình và chân trang in nhỏ không còn thành tiêu đề.

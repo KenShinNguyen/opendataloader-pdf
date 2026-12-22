@@ -128,7 +128,8 @@ public class HeadingProcessor {
             if ((probability > HEADING_PROBABILITY || isDisplaySize(textNode, textNodeStatistics)
                     || isContentsTitle(textNode) || (index == 0 && isPageTitle(textNode, nextNode, textNodeStatistics)))
                 && textNode.getSemanticType() != SemanticType.LIST
-                && !isBodyText(textNode, textNodeStatistics) && !isDropCap(textNode, nextNode)
+                && !isBodyText(textNode, textNodeStatistics) && !isSmallPrint(textNode, textNodeStatistics)
+                && !isLongPlainText(textNode, textNodeStatistics) && !isDropCap(textNode, nextNode)
                 && (hasLetters(textNode) || isDisplayNumber(textNode, textNodeStatistics))
                 && !isTableRow(textNode)) {
                 textNode.setSemanticType(SemanticType.HEADING);
@@ -305,11 +306,56 @@ public class HeadingProcessor {
         if (textNode.getFontSize() > dominantFontSize + FONT_SIZE_TOLERANCE) {
             return false;
         }
-        double dominantFontWeight = statistics.getDominantFontWeight();
-        if (dominantFontWeight > 0.0 && textNode.getFontWeight() > dominantFontWeight + FONT_WEIGHT_TOLERANCE) {
+        if (isBolderThanBody(textNode, statistics)) {
             return false;
         }
         return HeadingHeuristics.looksLikeSentence(textNode.getValue());
+    }
+
+    /** Text below this share of the body size is small print: notes, credits, captions, running feet. */
+    private static final double SMALL_PRINT_RATIO = 0.92;
+    /** A numbered note that is only a link, or a running foot such as "146 | Soil Erosion". */
+    private static final java.util.regex.Pattern NOTE_OR_RUNNING_FOOT = java.util.regex.Pattern.compile(
+        "\\s*\\d{1,4}\\s*(?:https?://|\\|\\s).*", java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern CAPTION_LABEL = java.util.regex.Pattern.compile(
+        "(?iu)\\s*(?:fig|figure|table|h\u00ecnh|b\u1ea3ng)\\.?\\s*\\d.*", java.util.regex.Pattern.DOTALL);
+
+    /**
+     * Whether the node is set smaller than the body and has nothing else that makes it a
+     * heading: a foot-of-page note, a photo credit, the "Source:" line under a table. Such a
+     * line stands alone, which the score takes for a title. A small line in a heavier weight
+     * can be the title of a sidebar and is kept, except when it is the label of a figure.
+     */
+    static boolean isSmallPrint(SemanticTextNode textNode, TextNodeStatistics statistics) {
+        String value = textNode.getValue();
+        double dominantFontSize = statistics.getDominantFontSize();
+        if (value == null || dominantFontSize <= 0.0
+            || textNode.getFontSize() >= SMALL_PRINT_RATIO * dominantFontSize) {
+            return false;
+        }
+        if (NOTE_OR_RUNNING_FOOT.matcher(value).matches()) {
+            return true;
+        }
+        return statistics.getFontSizeSampleCount() >= MIN_RELIABLE_FONT_SIZE_SAMPLES
+            && (!isBolderThanBody(textNode, statistics) || CAPTION_LABEL.matcher(value).matches());
+    }
+
+    /**
+     * Whether the node is a paragraph of several lines that ends as a sentence, in the body
+     * weight. Some books set the notes at the foot of the page larger than the body, so size
+     * alone does not make such a paragraph a heading.
+     */
+    static boolean isLongPlainText(SemanticTextNode textNode, TextNodeStatistics statistics) {
+        return textNode.getLinesNumber() >= LONG_TEXT_MIN_LINES && !isBolderThanBody(textNode, statistics)
+            && HeadingHeuristics.isLongSentence(textNode.getValue());
+    }
+
+    private static final int LONG_TEXT_MIN_LINES = 3;
+
+    private static boolean isBolderThanBody(SemanticTextNode textNode, TextNodeStatistics statistics) {
+        double dominantFontWeight = statistics.getDominantFontWeight();
+        return dominantFontWeight > 0.0
+            && textNode.getFontWeight() > dominantFontWeight + FONT_WEIGHT_TOLERANCE;
     }
 
     /**

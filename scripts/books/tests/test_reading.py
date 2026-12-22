@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from quality import Reference, assess, split_annotations
+from quality import Reference, aligned_rows, assess, split_annotations
 from reading import join_prose, write_reading_files, write_report
 
 
@@ -16,6 +16,33 @@ class ReadingTests(unittest.TestCase):
             self.assertNotIn("check-numbers", assess(ref, "-500 USD")["issues"])
         ref = Reference("A 20 B 30", "text", False)
         self.assertIn("check-table-order", assess(ref, "<table>A 30 B 20</table>")["issues"])
+
+    def test_table_rows(self):
+        rows = (("Manila", "2,454", "6.1%"), ("Cebu", "1,138", "7.9%"), ("Davao", "986", "5.2%"))
+        text = "\n".join(" ".join(row) for row in rows)
+        ref = Reference(text, "text", False, rows=rows)
+        good = ["\n".join("|" + "|".join(row) + "|" for row in rows),
+                "<table>\n" + "".join("<tr>\n" + "".join(f"<td>{c}</td>\n" for c in row) + "</tr>\n" for row in rows) + "</table>",
+                "\n\n".join(" ".join(row) for row in rows)]
+        for md in good:
+            self.assertNotIn("check-table-rows", assess(ref, md)["issues"])
+        by_column = "\n\n".join(" ".join(column) for column in zip(*rows))
+        for md in (text.replace("\n", " "), by_column):
+            result = assess(ref, md)
+            self.assertIn("check-table-rows", result["issues"])
+            self.assertEqual(result["lost_rows"][0], "Manila | 2,454 | 6.1%")
+
+    def test_aligned_rows(self):
+        def line(y, *cells):
+            return [10, y] + [[left, left + 5 * len(text), text] for left, text in cells]
+        table = [line(100 - 12 * i, (10, f"a{i}"), (100, f"b{i}"), (200, f"c{i}")) for i in range(4)]
+        self.assertEqual(len(aligned_rows(table)), 4)
+        self.assertEqual(aligned_rows(table)[1], ("a1", "b1", "c1"))
+        prose = [line(100 - 12 * i, (10, "x" * 40), (300, "y" * 40), (600, "z" * 40)) for i in range(4)]
+        self.assertEqual(aligned_rows(prose), ())
+        # An index in three columns is read down each column.
+        index = [line(900 - 12 * i, (10, "apple"), (100, "pear"), (200, "plum")) for i in range(30)]
+        self.assertEqual(aligned_rows(index), ())
 
     def test_lost_words(self):
         for word in ["không", "not", "no"]:

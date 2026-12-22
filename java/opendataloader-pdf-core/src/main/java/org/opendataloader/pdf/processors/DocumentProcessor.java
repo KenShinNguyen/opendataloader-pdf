@@ -412,6 +412,7 @@ public class DocumentProcessor {
                             config.isDetectStrikethrough(),
                             strikeOutAreas != null ? strikeOutAreas.get(pageNumber) : Collections.emptyList());
                         pageContents = TableBorderProcessor.processTableBorders(pageContents, pageNumber);
+                        XYCutPlusPlusSorter.keepLinesOfLineArt(pageContents);
                         pageContents = pageContents.stream().filter(x -> !(x instanceof LineChunk)).collect(Collectors.toList());
                         pageContents = SpecialTableProcessor.detectSpecialTables(pageContents);
                     }

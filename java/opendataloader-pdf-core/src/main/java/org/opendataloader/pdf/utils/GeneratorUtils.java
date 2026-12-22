@@ -229,7 +229,7 @@ public class GeneratorUtils {
         for (int i = 0; i < chunks.size(); i++) {
             TextChunk chunk = chunks.get(i);
             String value = chunk.getValue();
-            if (i > 0 && !joined.get(i) && needsChunkSeparator(stringBuilder, value)) {
+            if (i > 0 && !joined.get(i) && !areFlush(chunks, i) && needsChunkSeparator(stringBuilder, value)) {
                 stringBuilder.append(' ');
             }
             stringBuilder.append(value);
@@ -281,6 +281,69 @@ public class GeneratorUtils {
     private static boolean continuesRun(TextChunk left, TextChunk right) {
         return !right.getValue().isEmpty() && Character.isLowerCase(right.getValue().charAt(0))
                 && touchingRuns(left, right);
+    }
+
+    /** Widest gap, as a share of the text size, that still reads as no gap at all. */
+    private static final double MAX_FLUSH_GAP = 0.1;
+
+    /**
+     * Whether the page draws the second chunk right against the first, so that no space
+     * belongs between them: the subscript of "r1", the variable in "|f", the quotation mark
+     * that a font change puts in a chunk of its own. A real word break has a gap of about a
+     * quarter of the text size, or a space chunk, which the line processing has already
+     * added as a chunk between the two. A note number stays apart from the figure it follows
+     * ("2.10" and note 23) and from the note it opens, and a full-size number from the word
+     * before it ("Line 9").
+     */
+    public static boolean areFlush(List<TextChunk> chunks, int index) {
+        TextChunk left = chunks.get(index - 1);
+        TextChunk right = chunks.get(index);
+        if (left.getSymbolEnds() == null || right.getSymbolEnds() == null
+                || left.isWhiteSpaceChunk() || right.isWhiteSpaceChunk()
+                || left.getSlantDegree() != 0 || right.getSlantDegree() != 0
+                || left.getTextEnd() <= left.getTextStart() || right.getTextEnd() <= right.getTextStart()) {
+            return false;
+        }
+        // Inside one run of letters the dictionary decides, see wordContinuations.
+        if (touchingRuns(left, right) && endsWithLetter(left.getValue()) && startsWithLetter(right.getValue())) {
+            return false;
+        }
+        double size = Math.max(left.getFontSize(), right.getFontSize());
+        if (Math.min(left.getFontSize(), right.getFontSize()) < NOTE_NUMBER_RATIO * size) {
+            boolean number = left.getValue().chars().allMatch(Character::isDigit);
+            if (endsWithDigit(left.getValue()) && startsWithDigit(right.getValue())
+                    || index == 1 && number && left.getFontSize() < right.getFontSize()) {
+                return false;
+            }
+        } else if (right.getValue().chars().allMatch(Character::isDigit) && endsWithWord(left.getValue())) {
+            return false;
+        }
+        double gap = right.getTextStart() - left.getTextEnd();
+        return gap <= size * MAX_FLUSH_GAP && gap > -size;
+    }
+
+    /** A number set below this share of the text beside it is a note number, an exponent or an index. */
+    private static final double NOTE_NUMBER_RATIO = 0.85;
+
+    private static boolean endsWithDigit(String value) {
+        return !value.isEmpty() && Character.isDigit(value.charAt(value.length() - 1));
+    }
+
+    private static boolean endsWithWord(String value) {
+        int length = value.length();
+        return length > 1 && Character.isLetter(value.charAt(length - 1)) && Character.isLetter(value.charAt(length - 2));
+    }
+
+    private static boolean startsWithDigit(String value) {
+        return !value.isEmpty() && Character.isDigit(value.charAt(0));
+    }
+
+    private static boolean endsWithLetter(String value) {
+        return !value.isEmpty() && Character.isLetter(value.codePointBefore(value.length()));
+    }
+
+    private static boolean startsWithLetter(String value) {
+        return !value.isEmpty() && Character.isLetter(value.codePointAt(0));
     }
 
     /** Same horizontal font run with only a small positioning adjustment at the boundary. */

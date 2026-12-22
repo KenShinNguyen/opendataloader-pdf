@@ -854,6 +854,11 @@ public class MarkdownGenerator implements Closeable {
             return itemText;
         }
         int start = labelLength;
+        // The label can be reported without its delimiter ("1" of "1. target"); the marker has one.
+        if (Character.isDigit(itemText.charAt(start - 1)) && start + 1 < itemText.length()
+                && ".)".indexOf(itemText.charAt(start)) >= 0 && itemText.charAt(start + 1) == ' ') {
+            start++;
+        }
         while (start < itemText.length() && itemText.charAt(start) == ' ') {
             start++;
         }
@@ -1232,7 +1237,8 @@ public class MarkdownGenerator implements Closeable {
             // Full NFKC would also change unrelated symbols such as ™.
             String value = chunk.getValue().replace("ﬁ", "fi").replace("ﬂ", "fl")
                     .replace("ﬀ", "ff").replace("ﬃ", "ffi").replace("ﬄ", "ffl");
-            if (i > 0 && !joined.get(i) && GeneratorUtils.needsChunkSeparator(stringBuilder, value)) {
+            if (i > 0 && !joined.get(i) && !GeneratorUtils.areFlush(chunks, i)
+                    && GeneratorUtils.needsChunkSeparator(stringBuilder, value)) {
                 stringBuilder.append(' ');
             }
             if (i > 0 && isFootnoteMarker(chunk, previous)) {
