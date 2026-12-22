@@ -23,6 +23,19 @@ class FidelityTests(unittest.TestCase):
         self.assertEqual(pages[2], "Do not omit this.")
         self.assertIn("Copyright 2025", pages[4])
 
+    def test_retried_page_loses_only_its_running_head(self):
+        ref = Reference("Body text", "text", False, top="Chapter 3 | Process 23")
+        self.assertEqual("Body text", fidelity.drop_running_head(ref, "# Chapter 3 | Process 23\n\nBody text"))
+        ref.text = ref.top + "\nBody text"
+        self.assertIn("Chapter 3", fidelity.drop_running_head(ref, "Chapter 3 | Process 23\n\nBody text"))
+
+    def test_notice_after_a_credit_line(self):
+        notice = "Copyright 2022 Publisher. All Rights Reserved. May not be copied or scanned."
+        refs = {n: Reference(f"Text {n}\n{notice}", "text", False) for n in range(1, 5)}
+        refs[2].text = "Text 2\nCopyright News Company. Reprinted with permission of the owner.\n" + notice
+        self.assertEqual({notice: [1, 2, 3, 4]}, dict(fidelity.repeated_notices(refs)))
+        self.assertTrue(refs[2].text.endswith("of the owner."))
+
     def test_ambiguous_spaces_and_links(self):
         self.assertEqual(fidelity.split_initials("Adventure", "A dventure"), "Adventure")
         self.assertEqual(fidelity.split_initials("A lone man. Alone.", "A lone man."), "A lone man.")

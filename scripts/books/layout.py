@@ -20,6 +20,8 @@ class Run:
     y: float
     right: float
     text: str
+    base: float = 0  # Baseline and font size on the page, where known.
+    size: float = 0
 
 
 def signature(s):
@@ -109,6 +111,38 @@ def interrupted(source, md):
                 blocks[j] = "- " + a[2:].strip() + " " + b
                 del blocks[i]
                 return "\n\n".join(blocks)
+    return md
+
+
+def wrapped_table(source, md):
+    """Prose set beside a figure can become the first column of the figure's table."""
+    reference = " " + " ".join(tokens(source)) + " "
+
+    def follows(a, b):
+        left, right = tokens(a)[-5:], tokens(b)[:5]
+        phrase = " " + " ".join(left + right) + " "
+        return len(left) == len(right) == 5 and reference.count(phrase) == 1
+
+    blocks = re.split(r"\n{2,}", md)
+    for i, block in enumerate(blocks):
+        if not re.fullmatch(r"\s*<table>.*</table>\s*", block, re.S) or "span=" in block:
+            continue
+        rows = [re.findall(r"<t[hd]>(.*?)</t[hd]>", row, re.S)
+                for row in re.findall(r"<tr>(.*?)</tr>", block, re.S)]
+        if len(rows) < 2 or min(map(len, rows)) < 2 or not all(row[0].strip() for row in rows):
+            continue
+        prose = html.unescape(" ".join(" ".join(row[0].split()) for row in rows))
+        if len(tokens(prose)) < 12 or reference.count(" " + " ".join(tokens(prose)) + " ") != 1:
+            continue
+        before = [j for j in range(max(0, i - 8), i) if follows(blocks[j], prose)]
+        after = [j for j in range(i + 1, min(len(blocks), i + 5)) if follows(prose, blocks[j])]
+        if len(before) != 1 or len(after) > 1 or blocks[before[0]].startswith(("#", ">", "<")):
+            continue
+        blocks[before[0]] += " " + prose + (" " + blocks[after[0]] if after else "")
+        blocks[i] = re.sub(r"(<tr>\s*)<t[hd]>.*?</t[hd]>\s*", r"\1", block, flags=re.S)
+        if after:
+            del blocks[after[0]]
+        return "\n\n".join(blocks)
     return md
 
 
@@ -457,6 +491,8 @@ def recover(page, source, md):
         return md, actions
     apply("insets", panels, source)
     apply("columns", outline, source)
+    if "<table>" in md:
+        apply("wrapped-table", wrapped_table, source)
     apply("numbered-lines", numbered_lines, source)
     apply("sentence", interrupted, source)
     apply("figure-statistic", statistic, source)
@@ -679,6 +715,8 @@ def numbered_lines(source, md):
         key, number, value = match.groups()
         if md.count("[^" + key + "]") != 1:
             return match[0]
+        if value.strip() == number + ".":
+            return number + ". " + value.strip()  # Blank numbered lines of a printed form.
         for sep in (". ", " "):
             prefix = number + sep
             if any(
@@ -693,4 +731,4 @@ def numbered_lines(source, md):
                 return prefix + value
         return match[0]
 
-    return re.sub(r"(?m)^\[\^((?:\d+-)?(\d+))\]: (.{5,})$", fix, md)
+    return re.sub(r"(?m)^\[\^((?:\d+-)?(\d+))\]: (.{5,}|\d+\.)$", fix, md)

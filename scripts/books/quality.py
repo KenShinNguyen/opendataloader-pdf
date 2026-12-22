@@ -48,6 +48,7 @@ def split_annotations(pages):
 def plain(md):
     text = IMAGE.sub("", md)
     text = re.sub(r"</?(?:table|tr|th|td|br)\b[^>]*>", " ", text, flags=re.I)
+    text = re.sub(r"</?su[bp]>", "", text)
     return html.unescape(text).replace("~~", "")
 
 

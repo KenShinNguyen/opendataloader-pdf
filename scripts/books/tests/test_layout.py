@@ -32,6 +32,19 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("into several lines", out)
         self.assertTrue(out.endswith("fig. 3.2"))
 
+    def test_prose_beside_a_figure_leaves_its_table(self):
+        lines = ["your thesis sets the direction of the work", "to its causes, or from a cause", "effects. Whichever way you choose,",
+                 "points. You might arrange your", "discussion of causes from simplest to most"]
+        source = "\n".join(lines) + "\nCause\nEffect"
+        table = "<table>\n" + "\n".join(f"  <tr>\n    <td>{x}</td>\n    <td>Cause</td>\n    <td>Effect</td>\n  </tr>"
+                                        for x in lines[1:4]) + "\n</table>"
+        md = f"{lines[0]}\n\nBlueprint\n\n{table}\n\n{lines[4]}"
+        result = layout.wrapped_table(source, md)
+        self.assertTrue(result.startswith(" ".join(lines) + "\n\nBlueprint\n\n<table>"))
+        self.assertEqual(3, result.count("<td>Cause</td>"))
+        self.assertEqual(6, result.count("<td>"))
+        self.assertEqual(md, layout.wrapped_table(source.replace("direction", "course"), md))
+
     def test_prose(self):
         s = "The income from this\n\ntransaction is taxable."
         self.assertEqual(

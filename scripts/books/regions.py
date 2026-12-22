@@ -3,13 +3,15 @@
 import ctypes
 import itertools
 import re
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
 from math import atan2, hypot, pi
 from statistics import median
 
 import pypdfium2 as pdfium
-from layout import Run, cell, replace_region, signature, table
+from layout import Run, cell, join_prose, replace_region, signature, table
+from quality import plain, tokens
 
 
 def fragments(source, md):
@@ -43,6 +45,100 @@ def fragments(source, md):
     return "\n".join(lines)
 
 
+def split_words(runs, source, md):
+    """Rejoin words cut at a change of font, such as one bold letter in a poem."""
+    words = set(re.findall(r"[^\W\d_]+", source))
+    # A symbol and its subscript only look like one word in the text layer.
+    chain = runs[0].text if runs else ""
+    for a, b in itertools.pairwise(runs):
+        gap = " " if b.x - a.right > 3 else "\0" if abs(a.base - b.base) > 0.5 else ""
+        chain += gap + b.text
+    for m in re.finditer(r"(?:[^\W\d_]|\0)+", chain):
+        if "\0" in m[0].strip("\0"):
+            words.discard(m[0].replace("\0", ""))
+
+    def fix(line):
+        if any(c in line for c in "`|<>[]") or line.startswith("    "):
+            return line
+        parts = re.split(r"(?<=[^\W\d_]) (?=[^\W\d_])", line)
+        i = 0
+        while i < len(parts) - 1:
+            for size in range(min(5, len(parts) - i), 1, -1):
+                group = parts[i : i + size]
+                first = re.search(r"[^\W\d_]+$", group[0])
+                last = re.match(r"[^\W\d_]+", group[-1])
+                if not all(p.isalpha() for p in group[1:-1]):
+                    continue
+                pieces = [first[0], *group[1:-1], last[0]]
+                if (
+                    "".join(pieces) in words
+                    and any(p not in words for p in pieces)
+                    and not (size == 2 and pieces[0] in ("a", "A", "I"))
+                    and " ".join(pieces) not in source
+                ):
+                    parts[i : i + size] = ["".join(group)]
+                    break
+            else:
+                i += 1
+        line = " ".join(parts)
+        return line
+
+    result = "\n".join(map(fix, md.split("\n")))
+
+    def bracket(m):
+        return m[1] + m[2] if m[0] not in source and m[1] + m[2] in source else m[0]
+
+    return re.sub(r"([(\[]) ([^\W\d_]+)", bracket, result)
+
+
+def between_items(runs, md):
+    """Put a paragraph printed between two list items back between them."""
+    blocks = re.split(r"\n{2,}", md)
+    pieces = []
+    for block in blocks:
+        lines = block.split("\n")
+        pieces += lines if all(re.match(r"[-•] ", s) for s in lines) else [block]
+
+    def place(text):
+        text = re.sub(r"^[-•] ", "", text)
+        if not text or text[0] in "#><|![`" or len(text) < 25:
+            return None
+        found = [r for r in runs if len(r.text) >= 4 and text.startswith(r.text.lstrip("• "))
+                 and r.text.lstrip("• ")]
+        return found[0] if len(found) == 1 else None
+
+    for i, piece in enumerate(pieces):
+        if piece.startswith(("- ", " ")) or not i:
+            continue
+        here = place(piece)
+        start = i
+        while start and pieces[start - 1].startswith("- "):
+            start -= 1
+        spots = [place(p) for p in pieces[start:i]]
+        if not here or len(spots) < 2 or None in spots:
+            continue
+        ys = [r.y for r in spots]
+        if ys != sorted(ys) or here.x > min(r.x for r in spots) + 2 or not ys[0] < here.y < ys[-1]:
+            continue
+        k = next(j for j, y in enumerate(ys) if y > here.y) + start
+        pieces.insert(k, pieces.pop(i))
+        return "\n\n".join(pieces)
+    return md
+
+
+def exponents(runs, md):
+    """Keep a raised power apart from its base: 10,000 with a small 4 is not 10,0004."""
+    for a, b in itertools.pairwise(runs):
+        base = re.search(r"(?<![\d.,])\d+(?:,\d{3})*$", a.text)
+        if not (base and re.fullmatch(r"\d{1,3}", b.text) and abs(b.x - a.right) < 2
+                and b.base - a.base > 1 and 0 < b.size < 0.85 * a.size):
+            continue
+        flat = re.compile(r"(?<![\d.,])" + re.escape(base[0]) + " ?" + b.text + r"(?![\d.,]*\d)")
+        if len(flat.findall(md)) == 1:
+            md = flat.sub(base[0] + "<sup>" + b.text + "</sup>", md)
+    return md
+
+
 def numbered_paragraphs(runs, width, md):
     """Move a run of displaced labels from the outer margin back to its text."""
     labels = sorted(
@@ -54,14 +150,16 @@ def numbered_paragraphs(runs, width, md):
         key=lambda r: r.y,
     )
     if (
-        not 2 <= len(labels) <= 50
+        not 1 <= len(labels) <= 50
         or max(r.right for r in labels) - min(r.right for r in labels) > 4
     ):
         return md
     if any(int(b.text) != int(a.text) + 1 for a, b in itertools.pairwise(labels)):
         return md
     loose = list(re.finditer(r"(?m)^([0-9]{1,3})\.?[ \t]*$", md))
-    if not loose or [m[1] for m in loose] != [r.text for r in labels[-len(loose) :]]:
+    if not loose:
+        return dropped_labels(runs, labels, md)
+    if len(labels) < 2 or [m[1] for m in loose] != [r.text for r in labels[-len(loose) :]]:
         return md
     if any(md[a.end() : b.start()].strip() for a, b in itertools.pairwise(loose)):
         return md
@@ -148,8 +246,32 @@ def numbered_paragraphs(runs, width, md):
             return md
         edits.append((pos, label.text))
     for pos, num in reversed(edits):
-        body = (body[:pos].rstrip() + "\n\n**" + num + "** " + body[pos:]).lstrip()
+        before = body[:pos].rstrip()
+        # A label printed beside the middle of a sentence must not end a paragraph there.
+        gap = " " if before and (before[-1].isalnum() or before[-1] == ",") and body[pos].islower() else "\n\n"
+        body = (before + gap + "**" + num + "** " + body[pos:]).lstrip()
     return body
+
+
+def dropped_labels(runs, labels, md):
+    """Restore labels the extractor left out, only where each one starts a paragraph."""
+    printed = Counter(t for r in runs for t in tokens(r.text))
+    kept = Counter(tokens(plain(md)))
+    edits = []
+    for label in labels:
+        if printed[label.text] <= kept[label.text]:
+            return md
+        row = [r for r in runs if abs(r.y - label.y) < 5.5 and r.right < label.x and len(r.text) >= 3]
+        if not row:
+            return md
+        text = min(row, key=lambda r: r.x).text[:28]
+        spots = [m.end() for m in re.finditer(r"(?m)^(?:#+ )?(?=" + re.escape(text) + ")", md)]
+        if len(spots) != 1 or (edits and spots[0] <= edits[-1][0]):
+            return md
+        edits.append((spots[0], label.text))
+    for pos, num in reversed(edits):
+        md = md[:pos] + "**" + num + "** " + md[pos:]
+    return md
 
 
 def examples(source, md):
@@ -674,17 +796,26 @@ def recover_regions(page, source, md):
     runs = []
     with closing(page.get_textpage()) as tp:
         for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT], textpage=tp):
-            if len(runs) > 500:
+            if len(runs) > 5000:
                 return md, actions
             value = obj.extract().strip()
             if not value:
                 continue
             x, b, r, _ = obj.get_bounds()
-            run = Run(x, page.get_height() - b, r, value)
+            placed = obj.get_matrix()
+            run = Run(x, page.get_height() - b, r, value, placed.f, obj.get_font_size() * abs(placed.d))
             runs.append(run)
             if run.y > 50 and is_red(obj, raw.FPDFPageObj_GetFillColor):
                 red.append(run)
+        apply("split-words", split_words, runs, source)
+        if len(runs) > 501:
+            return md, actions
+        before = md
+        apply("list-order", between_items, runs)
+        if md != before:
+            apply("continuation", join_prose, source)
         apply("paragraph-labels", numbered_paragraphs, runs, page.get_width())
+        apply("exponents", exponents, runs)
         apply("parallel-table", parallel, runs)
         apply("comparison-grid", matrix, runs)
         figure = re.search(r"(?i)\bfig\.\s*\d", md)

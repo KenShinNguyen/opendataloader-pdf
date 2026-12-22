@@ -16,6 +16,7 @@ def join_prose(text):
 
     def join(m):
         line = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+        line = re.sub(r"^\*\*\d+\*\* ", "", line)  # A numbered paragraph is prose.
         if not m[3][0].islower() or line.startswith(("#", ">", "|", " ", "-", "[", "<", "*")):
             return m[0]
         if m[2] == "-" and (m[1] + m[3]).casefold() not in words:

@@ -15,7 +15,7 @@ import uuid
 import time
 
 from layout import clipped_header
-from fidelity import consolidate_notices, repair, repeated_notices, running_heads
+from fidelity import consolidate_notices, drop_running_head, repair, repeated_notices, running_heads
 from reading import write_reading_files, write_report
 
 from PIL import Image
@@ -29,7 +29,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 6
+VERSION = 7
 NATIVE = "OPENDATALOADER_PDF_NATIVE"
 
 
@@ -158,7 +158,7 @@ def choose_pages(source, document, fast, cache, mode, engine):
             item["initial_issues"] = item["issues"]
             item["retry"] = "failed" if n not in alternate else "kept-original"
             if n in alternate:
-                alternate[n], actions = repair(refs[n], alternate[n], document, n)
+                alternate[n], actions = repair(refs[n], drop_running_head(refs[n], alternate[n]), document, n)
                 alternate[n], recovered = recover_dois(refs[n], alternate[n])
                 candidate = assess(refs[n], alternate[n])
                 if prefer_retry(item, candidate, fast[n], alternate[n]):
@@ -312,7 +312,7 @@ def book(source, output, logs, mode, engine, force=False):
                 for item in reports:
                     visual = {"check-formula", "check-table-order", "check-phrases",
                               "check-reading-order", "check-layout", "check-sentence", "check-paragraph-labels", "check-figures"}
-                    if not visual.intersection(item["issues"]) and not set(item["repairs"]) - {"continuation", "paragraph-labels", "spacing"}:
+                    if not visual.intersection(item["issues"]) and not set(item["repairs"]) - {"continuation", "paragraph-labels", "spacing", "split-words"}:
                         continue
                     n = item["page"]
                     path = f"media/page-{n}.png"
