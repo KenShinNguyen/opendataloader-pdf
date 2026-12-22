@@ -1,5 +1,6 @@
 """Page-level checks against an independent PDFium text extraction."""
 from collections import Counter
+import ctypes
 from dataclasses import dataclass
 import html
 from pathlib import Path
@@ -27,6 +28,8 @@ NUMBER = re.compile(r"(?<!\w)[+−-]?\d+(?:[.,]\d+)*(?:\s*%)?")
 CURRENCY = re.compile(r"[$€£¥₫₹]|(?<!\w)(?:USD|VND|EUR|GBP|JPY)(?!\w)")
 DOI_LINE = re.compile(r"DOI\s*:\s*(10\.\d{4,9}/[-._;()/:A-Z0-9]+)", re.I | re.ASCII)
 WORDS = re.compile(r"[^\W_]+")
+URL = re.compile(r"\S*(?:://|www\.|[?&][\w.]+=)\S*")
+EQUATION = re.compile(r"[^\s()]*[a-zA-Z]=[−-]?[\d.,]*\d")
 
 
 def split_pages(text, expected):
@@ -48,6 +51,7 @@ def split_annotations(pages):
 def plain(md):
     text = IMAGE.sub("", md)
     text = re.sub(r"</?(?:table|tr|th|td|br)\b[^>]*>", " ", text, flags=re.I)
+    text = re.sub(r"</?su[bp]>", "", text)
     return html.unescape(text).replace("~~", "")
 
 
@@ -114,10 +118,64 @@ def recover_dois(ref, md):
     return md, recovered
 
 
+def wide_spaces(text, full):
+    """PDFium's bounded text drops en and em spaces, which joins the words around them."""
+    for match in re.finditer(r"\S+(?:[ \t]*[\u2000-\u200a\u3000][ \t\u2000-\u200a\u3000]*\S+)+", full):
+        joined = re.sub(r"[\u2000-\u200a\u3000]", "", match[0])
+        if joined != match[0] and joined in text:
+            text = text.replace(joined, " ".join(match[0].split()))
+    return text
+
+
+def clipped(obj):
+    """Whether a clipping path keeps the object off the page. Only the path's bounds count."""
+    raw = pdfium.raw
+    clip = raw.FPDFPageObj_GetClipPath(obj)
+    count = raw.FPDFClipPath_CountPaths(clip) if clip else 0
+    if count <= 0:
+        return False
+    left, bottom, right, top = obj.get_bounds()
+    x, y = ctypes.c_float(), ctypes.c_float()
+    for i in range(count):
+        points = []
+        for j in range(raw.FPDFClipPath_CountPathSegments(clip, i)):
+            segment = raw.FPDFClipPath_GetPathSegment(clip, i, j)
+            if not segment or not raw.FPDFPathSegment_GetPoint(segment, x, y):
+                return False
+            points.append((x.value, y.value))
+        if not points:
+            continue
+        xs, ys = zip(*points)
+        if min(xs) == max(xs) or min(ys) == max(ys):
+            continue
+        if right < min(xs) or left > max(xs) or top < min(ys) or bottom > max(ys):
+            return True
+    return False
+
+
+def visible_text(page, textpage):
+    """Leave out text that is in the file but hidden by a clipping path."""
+    text = textpage.get_text_bounded()
+    if not hasattr(pdfium, "PdfTextObj"):
+        return text
+    hidden = {ctypes.addressof(obj.raw.contents)
+              for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_TEXT], textpage=textpage)
+              if clipped(obj)}
+    if not hidden:
+        return text
+    kept = []
+    for i in range(textpage.count_chars()):
+        owner = pdfium.raw.FPDFText_GetTextObject(textpage, i)
+        if not owner or ctypes.addressof(owner.contents) not in hidden:
+            kept.append(chr(pdfium.raw.FPDFText_GetUnicode(textpage, i)))
+    return re.sub(r"(?:[ \t]*\r?\n)+", "\r\n", "".join(kept)).strip()
+
+
 def inspect_page(page):
     textpage = page.get_textpage()
     try:
-        text = unicodedata.normalize("NFC", textpage.get_text_bounded())
+        text = wide_spaces(visible_text(page, textpage), textpage.get_text_range())
+        text = unicodedata.normalize("NFC", text)
         top = textpage.get_text_bounded(0, .93 * page.get_height(), page.get_width(), page.get_height())
         top = unicodedata.normalize("NFC", top.splitlines()[0].strip()) if top else ""
     finally:
@@ -167,7 +225,7 @@ def assess(ref, md):
         issues.append("missing-text")
     elif len(source) >= 20 and coverage < .80:
         issues.append("low-coverage")
-    if GLYPH.search(text):
+    if GLYPH.search(URL.sub(" ", text)):
         issues.append("lost-glyph")
     negations = {"không", "chẳng", "chưa", "chớ", "not", "cannot", "never", "without", "no", "neither", "nor"}
     lost = Counter(w for w in source if w in negations) - Counter(result)
@@ -223,7 +281,11 @@ def assess(ref, md):
         issues.append("check-paragraph-labels")
     if re.search(r"(?im)^[-# ]*fig\. *\d+\.\d+\s+[-# ]*fig\. *\d+\.\d+\s*$", md):
         issues.append("check-figures")
-    if ref.formula and "$$" not in md:
+    # Links and results such as "p=0.14" that survived as printed need no review.
+    squeezed = "".join(text.split())
+    math = URL.sub(" ", ref.text)
+    math = EQUATION.sub(lambda m: " " if m[0] in squeezed else m[0], math)
+    if ref.formula and FORMULA.search(math) and "$$" not in md:
         issues.append("check-formula")
     if ref.kind == "image" and not md:
         issues.append("image-only")

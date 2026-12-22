@@ -54,6 +54,11 @@ class ReadingTests(unittest.TestCase):
         self.assertIn("A sentence that continues here.", chapter)
         self.assertTrue(chapter.endswith(notes + "\n"))
 
+    def test_numbered_paragraph_continues_on_the_next_page(self):
+        page = "\n\n<!-- PDF page 2 -->\n\n"
+        self.assertEqual("**19** It was an unambiguous embrace.", join_prose(f"**19** It was an unambiguous{page}embrace."))
+        self.assertIn(page, join_prose(f"**Bold** heading words{page}embrace."))
+
     def test_ambiguous_hyphen(self):
         text = "A short-\n\n<!-- PDF page 2 -->\n\nterm tax"
         self.assertEqual(join_prose(text), text)

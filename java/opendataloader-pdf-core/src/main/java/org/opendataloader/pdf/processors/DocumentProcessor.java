@@ -324,6 +324,9 @@ public class DocumentProcessor {
         for (int i = 0; i < totalPages; i++) {
             pageArtifacts[i] = document.getArtifacts(i);
         }
+        if (config.getFilterConfig().isFilterOutOfPage()) {
+            ClippedTextFilter.filter(getParsedPdfPath(inputPdfName), parsedPassword, pageArtifacts, pagesToProcess);
+        }
         // /StrikeOut annotations are read here for the same reason.
         final List<List<BoundingBox>> strikeOutAreas = config.isDetectStrikethrough()
             ? TextDecorationProcessor.collectStrikeOutAreas(pdDocument, totalPages)

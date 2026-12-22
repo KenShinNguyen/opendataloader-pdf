@@ -15,11 +15,13 @@ from quality import IMAGE, numbers, plain, tokens
 def repeated_notices(refs):
     """Only remove identical, explicitly labelled copyright tails from comparison."""
     tails = {}
+    counts = Counter()
     for n, ref in refs.items():
-        match = re.search(r"(?im)^(?:copyright\b|©)[^\r\n]*(?:\r?\n[^\r\n]+){0,2}\s*\Z", ref.text)
-        if match and 40 <= len(match[0]) <= 1000:
-            tails[n] = match[0]
-    counts = Counter(tails.values())
+        # The page's own credit line can precede the notice repeated on every page.
+        starts = re.finditer(r"(?im)^(?=((?:copyright\b|©)[^\r\n]*(?:\r?\n[^\r\n]+){0,2}\s*\Z))", ref.text)
+        tails[n] = [m[1] for m in starts if 40 <= len(m[1]) <= 1000]
+        counts.update(tails[n])
+    tails = {n: max(options, key=lambda tail: counts[tail]) for n, options in tails.items() if options}
     found = defaultdict(list)
     for n, tail in tails.items():
         if counts[tail] >= max(3, len(refs) / 4):
@@ -52,6 +54,16 @@ def running_heads(refs):
         lines.remove(ref.top)
         ref.text = "\r\n".join(lines)
         ref.printed_page = n + offset
+
+
+def drop_running_head(ref, md):
+    """A page extracted on its own has no neighbours to reveal its running head."""
+    if not ref.top or ref.top in ref.text:
+        return md
+    blocks = re.split(r"\n{2,}", md)
+    if tokens(blocks[0]) == tokens(ref.top):
+        return "\n\n".join(blocks[1:])
+    return md
 
 
 def split_initials(source, md):

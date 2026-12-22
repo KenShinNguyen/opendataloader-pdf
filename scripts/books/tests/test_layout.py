@@ -32,6 +32,19 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("into several lines", out)
         self.assertTrue(out.endswith("fig. 3.2"))
 
+    def test_prose_beside_a_figure_leaves_its_table(self):
+        lines = ["your thesis sets the direction of the work", "to its causes, or from a cause", "effects. Whichever way you choose,",
+                 "points. You might arrange your", "discussion of causes from simplest to most"]
+        source = "\n".join(lines) + "\nCause\nEffect"
+        table = "<table>\n" + "\n".join(f"  <tr>\n    <td>{x}</td>\n    <td>Cause</td>\n    <td>Effect</td>\n  </tr>"
+                                        for x in lines[1:4]) + "\n</table>"
+        md = f"{lines[0]}\n\nBlueprint\n\n{table}\n\n{lines[4]}"
+        result = layout.wrapped_table(source, md)
+        self.assertTrue(result.startswith(" ".join(lines) + "\n\nBlueprint\n\n<table>"))
+        self.assertEqual(3, result.count("<td>Cause</td>"))
+        self.assertEqual(6, result.count("<td>"))
+        self.assertEqual(md, layout.wrapped_table(source.replace("direction", "course"), md))
+
     def test_prose(self):
         s = "The income from this\n\ntransaction is taxable."
         self.assertEqual(
@@ -115,6 +128,29 @@ class LayoutTests(unittest.TestCase):
         b = "evidence before reaching a decision."
         md = "- " + a + "\n\nSample: one\n\nSample: two\n\n" + b + "\n\nSample: three"
         self.assertIn(a + " " + b, layout.interrupted(a + "\n" + b, md))
+
+    def test_bold_bullet_is_a_list_item(self):
+        self.assertEqual(layout.bullet_headings("#### • It uses phrases\n\n## Title"), "- It uses phrases\n\n## Title")
+
+    def test_item_cut_at_the_foot_of_a_column(self):
+        source = ("• Contrast examines two or\nmore items for similarities and differences.\n"
+                  "• Definition clarifies a term.\n• Answers move back and forth\nfrom questions to answers in a row.")
+        md = ("- Contrast examines two or\n\n- Definition clarifies a term.\n\n- Answers move back and forth\n\n"
+              "more items for similarities and differences.\n\nfrom questions to answers in a row.")
+        out = ("- Contrast examines two or more items for similarities and differences.\n\n"
+               "- Definition clarifies a term.\n\n- Answers move back and forth from questions to answers in a row.")
+        self.assertEqual(layout.split_items(source, md), out)
+        self.assertEqual(layout.split_items("unrelated", md), md)
+
+    def test_sentence_continues_with_a_bracket_or_a_name(self):
+        a = "One of the studies on this subject was made by the"
+        for b in ("(rather small) group of authors.", "American Medical Association."):
+            self.assertEqual(layout.join_prose(a + "\n" + b, a + "\n\n" + b), a + " " + b)
+        item = "Uncover what you enjoy doing and what you hate doing, and"
+        self.assertEqual(layout.join_prose(item + "\nShed light on it.", item + "\n\nShed light on it."),
+                         item + "\n\nShed light on it.")
+        for b in ("(a) first choice of the list", "2004 was the first year."):
+            self.assertEqual(layout.join_prose(a + "\n" + b, a + "\n\n" + b), a + "\n\n" + b)
 
     def test_column_order(self):
         lines = [

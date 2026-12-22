@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import pypdfium2 as pdfium
 
-from quality import IMAGE, plain, tokens
+from quality import IMAGE, clipped, plain, tokens
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,8 @@ class Run:
     y: float
     right: float
     text: str
+    base: float = 0  # Baseline and font size on the page, where known.
+    size: float = 0
 
 
 def signature(s):
@@ -61,13 +63,24 @@ def replace_region(md, source, replacement):
     return md[:a] + replacement + md[b:]
 
 
+def continues(a, b):
+    """Whether b can only be the rest of the sentence that a leaves open."""
+    if b[0].islower():
+        return a[-1].isalpha() or a[-1] in ",-"
+    if len(tokens(a)) < 8:
+        return False
+    if b[0] == "(":
+        return a[-1].isalpha() and not re.match(r"\((?:\w{1,2}|[ivx]+)\)", b)
+    return b[0].isupper() and bool(re.search(r" (?:a|an|at|by|for|from|in|of|the|to|with)$", a))
+
+
 def join_prose(source, md):
-    """Keep paragraph boundaries unless a lower-case continuation has PDF evidence."""
+    """Keep paragraph boundaries unless a continuation has PDF evidence."""
     reference = " " + " ".join(tokens(source.replace("\x02", "-"))) + " "
     blocks = re.split(r"(\n{2,})", md)
     for i in range(1, len(blocks), 2):
         a, b = blocks[i - 1].rstrip(), blocks[i + 1]
-        if not (a and b and b[0].islower() and (a[-1].isalpha() or a[-1] in ",-")):
+        if not a or not b or not continues(a, b):
             continue
         if a.startswith(("#", ">", "    ")) or any(c in a + b for c in "|`<>[]"):
             continue
@@ -79,6 +92,39 @@ def join_prose(source, md):
             blocks[i - 1] = a
             blocks[i] = "" if a.endswith("-") else " "
     return "".join(blocks)
+
+
+def bullet_headings(md):
+    """A bullet that opens in bold is still a list item, not a heading."""
+    return re.sub(r"(?m)^#+ [•●▪] ?(?=\S)", "- ", md)
+
+
+def split_items(source, md):
+    """Return the rest of a list item that two columns of bullets pushed below the list."""
+    blocks = re.split(r"\n{2,}", md)
+    count = len(blocks)
+    ref = " ".join(source.split())
+    j = 0
+    while j < len(blocks):
+        b = blocks[j]
+        j += 1
+        if len(b) < 25 or not b[0].islower() or any(c in b for c in "|`<>[]"):
+            continue
+        found = []
+        for i in range(max(0, j - 26), j - 1):
+            a = blocks[i].rstrip()
+            if a.startswith("- ") and "\n" not in a and len(a) > 14 and (a[-1].isalpha() or a[-1] == ","):
+                if ref.count(a[-40:].removeprefix("- ") + " " + b[:25]) == 1:
+                    found.append(i)
+        if len(found) != 1:
+            continue
+        i = found[0]
+        if not all(re.match(r"[->] |[a-z]", s) for s in blocks[i + 1 : j - 1]):
+            continue
+        blocks[i] = blocks[i].rstrip() + " " + b
+        del blocks[j - 1]
+        j -= 1
+    return "\n\n".join(blocks) if len(blocks) < count else md
 
 
 def interrupted(source, md):
@@ -109,6 +155,38 @@ def interrupted(source, md):
                 blocks[j] = "- " + a[2:].strip() + " " + b
                 del blocks[i]
                 return "\n\n".join(blocks)
+    return md
+
+
+def wrapped_table(source, md):
+    """Prose set beside a figure can become the first column of the figure's table."""
+    reference = " " + " ".join(tokens(source)) + " "
+
+    def follows(a, b):
+        left, right = tokens(a)[-5:], tokens(b)[:5]
+        phrase = " " + " ".join(left + right) + " "
+        return len(left) == len(right) == 5 and reference.count(phrase) == 1
+
+    blocks = re.split(r"\n{2,}", md)
+    for i, block in enumerate(blocks):
+        if not re.fullmatch(r"\s*<table>.*</table>\s*", block, re.S) or "span=" in block:
+            continue
+        rows = [re.findall(r"<t[hd]>(.*?)</t[hd]>", row, re.S)
+                for row in re.findall(r"<tr>(.*?)</tr>", block, re.S)]
+        if len(rows) < 2 or min(map(len, rows)) < 2 or not all(row[0].strip() for row in rows):
+            continue
+        prose = html.unescape(" ".join(" ".join(row[0].split()) for row in rows))
+        if len(tokens(prose)) < 12 or reference.count(" " + " ".join(tokens(prose)) + " ") != 1:
+            continue
+        before = [j for j in range(max(0, i - 8), i) if follows(blocks[j], prose)]
+        after = [j for j in range(i + 1, min(len(blocks), i + 5)) if follows(prose, blocks[j])]
+        if len(before) != 1 or len(after) > 1 or blocks[before[0]].startswith(("#", ">", "<")):
+            continue
+        blocks[before[0]] += " " + prose + (" " + blocks[after[0]] if after else "")
+        blocks[i] = re.sub(r"(<tr>\s*)<t[hd]>.*?</t[hd]>\s*", r"\1", block, flags=re.S)
+        if after:
+            del blocks[after[0]]
+        return "\n\n".join(blocks)
     return md
 
 
@@ -457,8 +535,12 @@ def recover(page, source, md):
         return md, actions
     apply("insets", panels, source)
     apply("columns", outline, source)
+    if "<table>" in md:
+        apply("wrapped-table", wrapped_table, source)
     apply("numbered-lines", numbered_lines, source)
+    apply("bullet-heading", bullet_headings)
     apply("sentence", interrupted, source)
+    apply("list-continuation", split_items, source)
     apply("figure-statistic", statistic, source)
     apply("caption", caption, source)
     apply("continuation", join_prose, source)
@@ -474,7 +556,7 @@ def recover(page, source, md):
                 return md, actions
             x, y, right, _ = obj.get_bounds()
             value = obj.extract().strip()
-            if value:
+            if value and not clipped(obj):
                 runs.append(Run(x, height - y, right, value))
     apply("figure-labels", figure_labels, runs)
     apply("margin-numbers", margins, runs, page.get_width(), source)
@@ -679,6 +761,8 @@ def numbered_lines(source, md):
         key, number, value = match.groups()
         if md.count("[^" + key + "]") != 1:
             return match[0]
+        if value.strip() == number + ".":
+            return number + ". " + value.strip()  # Blank numbered lines of a printed form.
         for sep in (". ", " "):
             prefix = number + sep
             if any(
@@ -693,4 +777,4 @@ def numbered_lines(source, md):
                 return prefix + value
         return match[0]
 
-    return re.sub(r"(?m)^\[\^((?:\d+-)?(\d+))\]: (.{5,})$", fix, md)
+    return re.sub(r"(?m)^\[\^((?:\d+-)?(\d+))\]: (.{5,}|\d+\.)$", fix, md)
