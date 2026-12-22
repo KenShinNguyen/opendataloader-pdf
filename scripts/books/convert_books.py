@@ -5,6 +5,7 @@ from contextlib import closing
 import hashlib
 import json
 import logging
+import os
 import re
 from pathlib import Path
 import shutil
@@ -29,6 +30,25 @@ REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
 VERSION = 6
+NATIVE = "OPENDATALOADER_PDF_NATIVE"
+
+
+def use_bundled_engine():
+    """Ignore a separately installed executable, which may be older than this tool."""
+    if not os.environ.get(NATIVE):
+        return
+    try:
+        subprocess.run(["java", "-version"], check=True, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        return  # Without Java the executable is the only engine there is.
+    logging.info("Dùng bộ xử lý đi kèm, bỏ qua %s=%s", NATIVE, os.environ.pop(NATIVE))
+
+
+def explain(exc):
+    """The engine's own message, which the exception text leaves out."""
+    lines = [line for line in (getattr(exc, "stderr", None) or "").splitlines()
+             if line.strip() and not line.startswith("Picked up ")]
+    return "\n".join([str(exc), *lines[:5]])
 
 
 def digest(path):
@@ -347,6 +367,7 @@ def main(argv=None):
         except (OSError, subprocess.SubprocessError):
             logging.exception("Không thể chạy Tesseract")
     logging.info("%d PDF | %s | OCR: %s", len(sources), args.mode, engine.languages if engine else "off")
+    use_bundled_engine()
     failures = []
     reviews = 0
     errors = 0
@@ -376,8 +397,8 @@ def main(argv=None):
                                      "issues": item["issues"]})
         except Exception as exc:
             errors += 1
-            failures.append({"pdf": str(relative), "page": None, "error": str(exc)})
-            logging.exception("Không thể chuyển %s", relative)
+            failures.append({"pdf": str(relative), "page": None, "error": explain(exc)})
+            logging.exception("Không thể chuyển %s\n%s", relative, explain(exc))
         write_json(logs / "failed-pages.json", failures)
         write_json(logs / "duplicates.json", duplicates)
         eta = (time.monotonic() - started) * (len(sources) - index) / index
