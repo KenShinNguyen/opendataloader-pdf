@@ -1,6 +1,8 @@
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -112,6 +114,21 @@ class BookTests(unittest.TestCase):
         self.assertEqual(pages[1], "")
         self.assertIn("Biểu đồ", pages[4])
         self.assertEqual(len(list((self.target / "media").glob("*.png"))), 1)
+
+    def test_older_executable_gives_way_to_the_bundled_engine(self):
+        with patch.dict(os.environ, {books.NATIVE: "/old/opendataloader-pdf"}):
+            with patch.object(books.subprocess, "run", side_effect=FileNotFoundError):
+                books.use_bundled_engine()
+            self.assertIn(books.NATIVE, os.environ)
+            with patch.object(books.subprocess, "run"):
+                books.use_bundled_engine()
+            self.assertNotIn(books.NATIVE, os.environ)
+
+    def test_failure_names_the_engine_message(self):
+        error = subprocess.CalledProcessError(2, ["cli"], stderr="Picked up X\nUnrecognized option: --new\n")
+        self.assertIn("Unrecognized option: --new", books.explain(error))
+        self.assertNotIn("Picked up", books.explain(error))
+        self.assertEqual("plain", books.explain(ValueError("plain")))
 
     def test_unmanaged_directory_is_untouched(self):
         self.target.mkdir(parents=True)
