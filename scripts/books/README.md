@@ -94,4 +94,7 @@ Chạy lại ở chế độ FULL để có ảnh đối chiếu tại các tran
 - `wrapped-table` trả phần chữ chạy cạnh hình về đúng đoạn văn khi nó bị gộp vào cột đầu của bảng. `list-order` đặt lại đoạn văn nằm giữa hai mục danh sách theo vị trí in.
 - `paragraph-labels` phục hồi cả số đoạn đã bị bỏ, kể cả khi trang chỉ có một số. Số in cạnh giữa câu được chèn trong câu, không ngắt đoạn.
 - `split-words` nối từ bị tách ở chỗ đổi phông, ví dụ một chữ cái in đậm. `exponents` ghi số mũ bằng `<sup>`, ví dụ `10,000<sup>4</sup>`.
+- Chữ bị khung cắt che, ví dụ nhãn của các biểu đồ khác nằm chung một tờ hình, không còn lọt vào nội dung và không bị tính là thiếu.
+- `merged-cells` tách ô gộp thành từng hàng khi mỗi đoạn trong ô nằm ngang với nhãn hàng của nó. `list-continuation` nối mục danh sách bị cắt ở cuối cột với phần còn lại. `caption-order` đặt chú thích hình về đúng hình.
+- `bullet-heading` giữ mục danh sách mở đầu bằng chữ đậm là mục danh sách, không thành tiêu đề.
 - Trang được trích xuất lại không còn mang tiêu đề đầu trang và thông báo bản quyền lặp vào nội dung.

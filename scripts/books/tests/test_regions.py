@@ -4,8 +4,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from quality import Reference, assess
-from regions import (Run, Shape, between_items, examples, exponents, flow, fragments, numbered_paragraphs,
-                     parallel, split_words)
+from regions import (Run, Shape, between_items, examples, exponents, flow, fragments, merged_cells,
+                     numbered_paragraphs, parallel, scattered_captions, split_words)
 
 
 class RegionTests(unittest.TestCase):
@@ -70,6 +70,51 @@ class RegionTests(unittest.TestCase):
                          "manage a complicated process")
         subscript = [Run(100, 80, 106, "y", 700, 10), Run(106, 82, 120, "prev", 698, 7)]
         self.assertEqual(split_words(subscript, "that yprev is", "that y prev is"), "that y prev is")
+
+    def test_margin_numbers_beside_a_chart(self):
+        runs = [
+            Run(100, 80, 200, "Opening sentence"),
+            Run(100, 110, 200, "Second paragraph"),
+            Run(430, 80, 440, "6"),
+            Run(430, 110, 440, "7"),
+        ]
+        md = "Opening [sentence]\n\nSecond paragraph\n\n0\n\n6\n\n12\n\nCaption\n\n6.\n7."
+        runs[0] = Run(100, 80, 200, "Opening [sentence]")
+        self.assertEqual(numbered_paragraphs(runs, 500, md),
+                         "**6** Opening [sentence]\n\n**7** Second paragraph\n\n0\n\n6\n\n12\n\nCaption")
+
+    def test_single_margin_number_is_not_a_page_number(self):
+        text = "A paragraph long enough to fill the line"
+        md = "Before it.\n\n" + text + " and more of the same text\n\n7"
+        runs = [Run(100, 300, 400, text), Run(430, 300, 440, "7")]
+        self.assertEqual(numbered_paragraphs(runs, 500, md), md)
+        runs.append(Run(100, 313, 400, "and more of the same text"))
+        self.assertEqual(numbered_paragraphs(runs, 500, md),
+                         "Before it.\n\n**7** " + text + " and more of the same text")
+
+    def test_issue_number_stays_tight(self):
+        src = "Science News, 160(16), 244. See chapter (16)"
+        self.assertEqual(split_words([], src, "Science News, 160 (16), 244. See chapter (16)"), src)
+
+    def test_tall_cell_is_split_into_the_rows_beside_it(self):
+        table = ("<table>\n  <tr>\n    <td>Books</td>\n    <td rowspan=\"2\">Nonfiction, fiction<br><br>"
+                 "Forms, statistics</td>\n  </tr>\n  <tr>\n    <td>Government</td>\n  </tr>\n</table>")
+        runs = [Run(10, 80, 60, "Books"), Run(100, 80, 200, "Nonfiction, fiction"),
+                Run(10, 110, 60, "Government"), Run(100, 110, 200, "Forms, statistics")]
+        self.assertEqual(merged_cells(runs, table),
+                         "<table>\n  <tr>\n    <td>Books</td>\n    <td>Nonfiction, fiction</td>\n  </tr>\n"
+                         "  <tr>\n    <td>Government</td>\n    <td>Forms, statistics</td>\n  </tr>\n</table>")
+        runs[3] = Run(100, 95, 200, "Forms, statistics")
+        self.assertEqual(merged_cells(runs, table), table)
+
+    def test_captions_return_to_their_figures(self):
+        runs = [Run(10, 50, 60, "First chart"), Run(10, 90, 60, "Figure 1. One"),
+                Run(10, 120, 60, "Second chart"), Run(10, 190, 60, "Figure 2. Two")]
+        md = "First chart\n\n- Figure 1. One\n- Figure 2. Two\n\nSecond chart"
+        self.assertEqual(scattered_captions(runs, md),
+                         "First chart\n\nFigure 1. One\n\nSecond chart\n\nFigure 2. Two")
+        close = [*runs[:3], Run(10, 102, 60, "Figure 2. Two")]
+        self.assertEqual(scattered_captions(close, md), md)
 
     def test_paragraph_between_list_items(self):
         texts = ["First bullet with enough words", "Second bullet with enough words",

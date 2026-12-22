@@ -1,11 +1,14 @@
+from contextlib import closing
 from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
 
+import pypdfium2 as pdfium
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fidelity
-from quality import Reference, assess
+from quality import Reference, assess, inspect_page, wide_spaces
 
 
 class FidelityTests(unittest.TestCase):
@@ -35,6 +38,32 @@ class FidelityTests(unittest.TestCase):
         refs[2].text = "Text 2\nCopyright News Company. Reprinted with permission of the owner.\n" + notice
         self.assertEqual({notice: [1, 2, 3, 4]}, dict(fidelity.repeated_notices(refs)))
         self.assertTrue(refs[2].text.endswith("of the owner."))
+
+    def test_clipped_text_is_not_on_the_page(self):
+        def show(y, text):
+            return f"BT /F1 12 Tf 72 {y} Td ({text}) Tj ET\n"
+        stream = (show(700, "Visible paragraph") + "q 60 500 400 100 re W n\n"
+                  + show(540, "Visible chart") + show(340, "Hidden chart") + "Q\n").encode()
+        objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+                   b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R"
+                   b"/Resources<</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>>>",
+                   b"<</Length %d>>stream\n%s\nendstream" % (len(stream), stream)]
+        data, offsets = b"%PDF-1.4\n", []
+        for n, obj in enumerate(objects, 1):
+            offsets.append(len(data))
+            data += b"%d 0 obj%s endobj\n" % (n, obj)
+        xref = len(data)
+        data += b"xref\n0 5\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+        data += b"trailer<</Size 5/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % xref
+        with closing(pdfium.PdfDocument(data)) as document, closing(document[0]) as page:
+            self.assertEqual(inspect_page(page).text.split("\r\n"), ["Visible paragraph", "Visible chart"])
+
+    def test_wide_spaces_links_and_results(self):
+        self.assertEqual(wide_spaces("2. YesNo\nNote", "2. Yes\u2002\u2002No\nNote"), "2. Yes No\nNote")
+        text = "See www.site.com/user?v=fHE5W and the result (F=2.71, df=8)."
+        self.assertEqual(assess(Reference(text, "text", True), text)["issues"], [])
+        self.assertIn("lost-glyph", assess(Reference(text, "text", True), text + " di?erent")["issues"])
+        self.assertIn("check-formula", assess(Reference("x = y ± 2", "text", True), "x = y 2")["issues"])
 
     def test_ambiguous_spaces_and_links(self):
         self.assertEqual(fidelity.split_initials("Adventure", "A dventure"), "Adventure")

@@ -1,6 +1,7 @@
 """Evidence-based recovery of textbook annotations and borderless regions."""
 
 import ctypes
+import html
 import itertools
 import re
 from collections import Counter
@@ -11,7 +12,7 @@ from statistics import median
 
 import pypdfium2 as pdfium
 from layout import Run, cell, join_prose, replace_region, signature, table
-from quality import plain, tokens
+from quality import clipped, plain, tokens
 
 
 def fragments(source, md):
@@ -88,7 +89,76 @@ def split_words(runs, source, md):
     def bracket(m):
         return m[1] + m[2] if m[0] not in source and m[1] + m[2] in source else m[0]
 
-    return re.sub(r"([(\[]) ([^\W\d_]+)", bracket, result)
+    result = re.sub(r"([(\[]) ([^\W\d_]+)", bracket, result)
+    # A volume in italics and its issue are set tight: 60(2), not 60 (2).
+    return re.sub(r"\b(\w+) (\(\w+)", bracket, result)
+
+
+def merged_cells(runs, md):
+    """Split a tall cell that holds one printed entry for each of the rows beside it."""
+    def fix(match):
+        block = match[0]
+        tall = re.findall(r'<td rowspan="(\d+)">(.*?)</td>', block, re.S)
+        if len(tall) != 1 or block.count("span=") != 1:
+            return block
+        count, parts = int(tall[0][0]), tall[0][1].split("<br><br>")
+        rows = re.findall(r"<tr>.*?</tr>", block, re.S)
+        first = next(i for i, row in enumerate(rows) if "rowspan" in row)
+        group = rows[first : first + count]
+        if len(parts) != count or len(group) != count:
+            return block
+        labels = [re.findall(r"<td[^>]*>(.*?)</td>", row, re.S) for row in group]
+        if len(labels[0]) != 2 or any(len(row) != 1 for row in labels[1:]):
+            return block
+
+        def line(text):
+            text = html.unescape(plain(text)).strip()
+            found = [r for r in runs if len(r.text) >= 4 and text.startswith(r.text)]
+            return found[0] if len(found) == 1 else None
+
+        for (label, *_), part in zip(labels, parts):
+            a, b = line(label), line(part)
+            if not a or not b or abs(a.y - b.y) > 6 or b.x <= a.right:
+                return block
+        for old, (label, *_), part in zip(group, labels, parts):
+            new = f"<tr>\n    <td>{label}</td>\n    <td>{part}</td>\n  </tr>"
+            block = block.replace(old, new, 1)
+        return block
+
+    return re.sub(r"<table>.*?</table>", fix, md, flags=re.S)
+
+
+def scattered_captions(runs, md):
+    """Captions below one another look like a list. Put each back at its own height."""
+    caption = re.compile(r"- ((?:fig\.|figure|table|hình|bảng) \d.*)", re.I)
+
+    def height(text):
+        text = re.sub(r"^(?:#+|[-•>]) ", "", text)
+        found = [r for r in runs if len(r.text) >= 4 and text.startswith(r.text)]
+        longest = max((len(r.text) for r in found), default=0)
+        found = [r for r in found if len(r.text) == longest]
+        return found[0].y if len(found) == 1 else None
+
+    blocks = re.split(r"\n{2,}", md)
+    for i, block in enumerate(blocks):
+        items = [caption.fullmatch(line) for line in block.split("\n")]
+        if len(items) < 2 or not all(items):
+            continue
+        items = [m[1] for m in items]
+        ys = [height(item) for item in items]
+        if None in ys or any(b - a < 30 for a, b in itertools.pairwise(ys)):
+            continue
+        blocks[i] = items[0]
+        spots = []
+        for item, y in zip(items[1:], ys[1:]):
+            below = [j for j in range(i + 1, len(blocks)) if (height(blocks[j]) or 0) > y + 4]
+            spots.append((below[0] if below else len(blocks), item))
+        if [s for s, _ in spots] != sorted(s for s, _ in spots):
+            return md
+        for spot, item in reversed(spots):
+            blocks.insert(spot, item)
+        return "\n\n".join(blocks)
+    return md
 
 
 def between_items(runs, md):
@@ -159,9 +229,26 @@ def numbered_paragraphs(runs, width, md):
     loose = list(re.finditer(r"(?m)^([0-9]{1,3})\.?[ \t]*$", md))
     if not loose:
         return dropped_labels(runs, labels, md)
-    if len(labels) < 2 or [m[1] for m in loose] != [r.text for r in labels[-len(loose) :]]:
+    # The page may have other loose numbers, such as the scale of a chart.
+    groups = [[loose[0]]]
+    for a, b in itertools.pairwise(loose):
+        if md[a.end() : b.start()].strip():
+            groups.append([])
+        groups[-1].append(b)
+    printed = [r.text for r in labels]
+    groups = [
+        g for g in groups
+        if [m[1] for m in g] == (printed[-len(g) :] if len(groups) == 1 else printed)
+    ]
+    if len(groups) != 1:
         return md
-    if any(md[a.end() : b.start()].strip() for a, b in itertools.pairwise(loose)):
+    loose = groups[0]
+    if len(labels) == 1 and not all(
+        # A page number stands apart. A paragraph number has body text right below it.
+        any(low < r.y - label.y < high and len(r.text) > 22 and r.right < label.x for r in runs)
+        for label in labels
+        for low, high in ((-3, 3), (8, 19))
+    ):
         return md
     body = md[: loose[0].start()].rstrip()
     tail = md[loose[-1].end() :].lstrip()
@@ -239,7 +326,9 @@ def numbered_paragraphs(runs, width, md):
             pos = start
         line = body[body.rfind("\n", 0, pos) + 1 : pos]
         if (
-            any(c in line for c in "|`<>[]")
+            any(c in line for c in "|`<>")
+            or "](" in line
+            or "[^" in line
             or line.endswith("** ")
             or (edits and pos <= edits[-1][0])
         ):
@@ -799,7 +888,7 @@ def recover_regions(page, source, md):
             if len(runs) > 5000:
                 return md, actions
             value = obj.extract().strip()
-            if not value:
+            if not value or clipped(obj):
                 continue
             x, b, r, _ = obj.get_bounds()
             placed = obj.get_matrix()
@@ -810,6 +899,9 @@ def recover_regions(page, source, md):
         apply("split-words", split_words, runs, source)
         if len(runs) > 501:
             return md, actions
+        if "rowspan" in md:
+            apply("merged-cells", merged_cells, runs)
+        apply("caption-order", scattered_captions, runs)
         before = md
         apply("list-order", between_items, runs)
         if md != before:

@@ -129,6 +129,29 @@ class LayoutTests(unittest.TestCase):
         md = "- " + a + "\n\nSample: one\n\nSample: two\n\n" + b + "\n\nSample: three"
         self.assertIn(a + " " + b, layout.interrupted(a + "\n" + b, md))
 
+    def test_bold_bullet_is_a_list_item(self):
+        self.assertEqual(layout.bullet_headings("#### • It uses phrases\n\n## Title"), "- It uses phrases\n\n## Title")
+
+    def test_item_cut_at_the_foot_of_a_column(self):
+        source = ("• Contrast examines two or\nmore items for similarities and differences.\n"
+                  "• Definition clarifies a term.\n• Answers move back and forth\nfrom questions to answers in a row.")
+        md = ("- Contrast examines two or\n\n- Definition clarifies a term.\n\n- Answers move back and forth\n\n"
+              "more items for similarities and differences.\n\nfrom questions to answers in a row.")
+        out = ("- Contrast examines two or more items for similarities and differences.\n\n"
+               "- Definition clarifies a term.\n\n- Answers move back and forth from questions to answers in a row.")
+        self.assertEqual(layout.split_items(source, md), out)
+        self.assertEqual(layout.split_items("unrelated", md), md)
+
+    def test_sentence_continues_with_a_bracket_or_a_name(self):
+        a = "One of the studies on this subject was made by the"
+        for b in ("(rather small) group of authors.", "American Medical Association."):
+            self.assertEqual(layout.join_prose(a + "\n" + b, a + "\n\n" + b), a + " " + b)
+        item = "Uncover what you enjoy doing and what you hate doing, and"
+        self.assertEqual(layout.join_prose(item + "\nShed light on it.", item + "\n\nShed light on it."),
+                         item + "\n\nShed light on it.")
+        for b in ("(a) first choice of the list", "2004 was the first year."):
+            self.assertEqual(layout.join_prose(a + "\n" + b, a + "\n\n" + b), a + "\n\n" + b)
+
     def test_column_order(self):
         lines = [
             f"{n} Unit\nSection start {n * 2}\nSection end {n * 2 + 1}"
