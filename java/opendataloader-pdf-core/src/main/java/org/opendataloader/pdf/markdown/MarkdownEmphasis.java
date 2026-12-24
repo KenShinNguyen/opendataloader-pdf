@@ -45,9 +45,13 @@ final class MarkdownEmphasis {
     private static final char SUBSCRIPT_START = '\u0005';
     private static final char SUBSCRIPT_END = '\u0006';
 
-    /** The weight in the font name; subset fonts often declare no usable weight themselves. */
-    private static final Pattern BOLD_NAME = Pattern.compile("(?i)bold|black|heavy");
-    private static final Pattern ITALIC_NAME = Pattern.compile("(?i:italic|oblique)|-(?:[A-Za-z]*[a-z])?It$");
+    /**
+     * The weight in the font name; subset fonts often declare no usable weight themselves.
+     * TeX documents name theirs "NimbusRomNo9L-Medi", "-ReguItal", "CMBX10" and "CMTI10".
+     */
+    private static final Pattern BOLD_NAME = Pattern.compile("(?i:bold|black|heavy)|-Medi(?:Ital)?$|\\b(?:CM|SF)BX");
+    private static final Pattern ITALIC_NAME = Pattern.compile(
+        "(?i:italic|oblique)|-(?:[A-Za-z]*[a-z])?It(?:al)?$|\\b(?:CM|SF)(?:BX)?TI");
     private static final Pattern ROMAN_NUMBER = Pattern.compile("[ivxlc]{2,}");
     private static final Pattern CONTENTS_ENTRY = Pattern.compile("\\P{Punct}[^\n]*\\s\\d{1,4}\\s*");
     /** Glyphs the finished text may lack in one place: a stripped list label, a dropped hyphen. */
