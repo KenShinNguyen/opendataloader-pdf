@@ -74,6 +74,8 @@ public class MarkdownGenerator implements Closeable {
     protected boolean embedImages = false;
     protected String imageFormat = Config.IMAGE_FORMAT_PNG;
     protected boolean includeHeaderFooter = false;
+    /** Whether bold, italic and subscript text is marked. */
+    private final boolean emphasis;
     /**
      * Indent carried by the list currently being written, so a list nested under a list
      * item lines up under that item's text. Empty at the top level.
@@ -111,6 +113,7 @@ public class MarkdownGenerator implements Closeable {
         this.embedImages = config.isEmbedImages();
         this.imageFormat = config.getImageFormat();
         this.includeHeaderFooter = config.isIncludeHeaderFooter();
+        this.emphasis = config.isMarkdownEmphasis();
     }
 
     /**
@@ -128,16 +131,19 @@ public class MarkdownGenerator implements Closeable {
         this.embedImages = false;
         this.imageFormat = config.getImageFormat();
         this.includeHeaderFooter = config.isIncludeHeaderFooter();
+        this.emphasis = config.isMarkdownEmphasis();
     }
 
     private final MarkdownTableLayout layout = new MarkdownTableLayout();
+    /** With a page separator in the output, a paragraph is only put together within its page. */
+    private boolean joinAcrossBreaks = true;
 
     public void writeToMarkdown(List<List<IObject>> contents) {
         try {
             if (annotations != null) {
                 annotations.read(StaticContainers.getFileName(), StaticContainers.getPassword(), selectedPageNumbers);
             }
-            boolean joinAcrossBreaks = markdownPageSeparator.isEmpty();
+            joinAcrossBreaks = markdownPageSeparator.isEmpty();
             List<IObject> flat = new ArrayList<>();
             for (int pageNumber = 0; pageNumber < StaticContainers.getDocument().getNumberOfPages(); pageNumber++) {
                 for (IObject content : contents.get(pageNumber)) {
@@ -165,10 +171,10 @@ public class MarkdownGenerator implements Closeable {
                     if (!(content instanceof SemanticHeading || content instanceof PDFList)) {
                         listLabel = null;
                     }
-                    if (joinAcrossBreaks && isPlainParagraph(content)) {
+                    if (isPlainParagraph(content)) {
                         String joined = joinBrokenParagraph(flat, index, consumed);
                         if (joined != null) {
-                            writeProse(joined);
+                            writeProse(joined, joinedLines, false);
                             writeContentsSeparator();
                             continue;
                         }
@@ -216,6 +222,8 @@ public class MarkdownGenerator implements Closeable {
     private int footnoteDefinitionSection = 1;
     private int lastFootnoteDefinition = 0;
     private double bodyFontSize = 0;
+    /** The lines behind the text {@link #joinBrokenParagraph} put together last. */
+    private List<TextLine> joinedLines = new ArrayList<>();
     private static final Pattern FOOTNOTE_PLACEHOLDER = Pattern.compile("\u0001(\\d{1,3})\u0002");
     private static final Pattern NOTE_PARAGRAPH = Pattern.compile("^(\\d{1,3})\\.?\\s+(?=\\S)");
     private static final double MAX_FOOTNOTE_TEXT_SIZE_RATIO = 0.92;
@@ -297,12 +305,12 @@ public class MarkdownGenerator implements Closeable {
 
     private void writeFootnoteList(PDFList list) throws IOException {
         for (ListItem item : list.getListItems()) {
-            writeFootnoteDefinition(GeneratorUtils.getTextFromLines(item.getLines(), OutputType.MD));
+            writeFootnoteDefinition(GeneratorUtils.getTextFromLines(item.getLines(), OutputType.MD), item.getLines());
         }
     }
 
     /** Writes "[^label]: text" for a note whose text still starts with its number. */
-    private boolean writeFootnoteDefinition(String noteText) throws IOException {
+    private boolean writeFootnoteDefinition(String noteText, List<TextLine> lines) throws IOException {
         String trimmed = noteText.trim();
         Matcher number = NOTE_PARAGRAPH.matcher(trimmed);
         if (!number.find()) {
@@ -311,7 +319,7 @@ public class MarkdownGenerator implements Closeable {
         String label = footnoteDefinitionLabel(Integer.parseInt(number.group(1)));
         String body = trimmed.substring(number.end()).replace(MarkdownSyntax.LINE_BREAK, MarkdownSyntax.SPACE);
         markdownWriter.write("[^" + label + "]: ");
-        markdownWriter.write(getCorrectMarkdownString(body));
+        markdownWriter.write(styledText(body, lines, 0, false));
         writeLineBreak();
         return true;
     }
@@ -320,6 +328,10 @@ public class MarkdownGenerator implements Closeable {
     private static final int MAX_INTERRUPTIONS = 8;
     private static final Pattern CAPTION_START = Pattern.compile("(?i)^(figure|fig\\.|table|box|exhibit|chart)\\s+\\d");
     private static final Pattern NUMBERED_NOTE = Pattern.compile("^\\d{1,3}\\.?\\s");
+    /** A display equation under the words that lead up to it ("yt = Softmax(...)"). */
+    private static final Pattern EQUATION_START = Pattern.compile("^\\S{1,14} ?=");
+    /** A note opened by a symbol ("*In saying this we are temporarily ignoring ..."). */
+    private static final Pattern SYMBOL_NOTE = Pattern.compile("^(?:\\*{1,3}|[†‡§¶]{1,2})\\s?\\p{L}");
 
     /**
      * A paragraph that a page break, a figure or a block of footnotes cuts in two comes
@@ -332,6 +344,7 @@ public class MarkdownGenerator implements Closeable {
     private String joinBrokenParagraph(List<IObject> flat, int index, Set<IObject> consumed) {
         IObject current = flat.get(index);
         String text = paragraphText((SemanticTextNode) current);
+        joinedLines = MarkdownEmphasis.linesOf((SemanticTextNode) current);
         boolean joinedAny = false;
         int position = index;
         while (endsMidSentence(text)) {
@@ -341,6 +354,11 @@ public class MarkdownGenerator implements Closeable {
             }
             IObject continuation = flat.get(next);
             text = joinHalves(text, continuationText(continuation));
+            if (continuation instanceof SemanticTextNode) {
+                joinedLines.addAll(MarkdownEmphasis.linesOf((SemanticTextNode) continuation));
+            } else {
+                ((PDFList) continuation).getListItems().forEach(item -> joinedLines.addAll(item.getLines()));
+            }
             consumed.add(continuation);
             joinedAny = true;
             position = next;
@@ -356,14 +374,25 @@ public class MarkdownGenerator implements Closeable {
         int skipped = 0;
         for (int i = index + 1; i < flat.size() && skipped <= MAX_INTERRUPTIONS; i++) {
             IObject candidate = flat.get(i);
+            if (!joinAcrossBreaks && !java.util.Objects.equals(candidate.getPageNumber(), paragraph.getPageNumber())) {
+                return -1;
+            }
             if (isInterruption(candidate, paragraph)) {
                 skipped++;
                 continue;
             }
             String continuation = continuationText(candidate);
-            return continuation != null && startsLowerCase(continuation) ? i : -1;
+            return continuation != null && startsLowerCase(continuation) && !EQUATION_START.matcher(continuation).find()
+                    && isSameSize(candidate, paragraph) ? i : -1;
         }
         return -1;
+    }
+
+    /** A photo credit or a label ends in the open too, but is set smaller than the text beside it. */
+    private static boolean isSameSize(IObject candidate, SemanticTextNode paragraph) {
+        double size = candidate instanceof SemanticTextNode ? ((SemanticTextNode) candidate).getFontSize()
+                : ((PDFList) candidate).getFirstListItem().getFontSize();
+        return Math.abs(size - paragraph.getFontSize()) <= 0.08 * paragraph.getFontSize();
     }
 
     /** Text of a paragraph, or of a list made from continuation lines, else null. */
@@ -422,7 +451,8 @@ public class MarkdownGenerator implements Closeable {
             if (object instanceof SemanticCaption || CAPTION_START.matcher(value).find()) {
                 return true;
             }
-            return node.getFontSize() < bodySize * 0.95 && NUMBERED_NOTE.matcher(value).find();
+            return node.getFontSize() < bodySize * 0.95
+                    && (NUMBERED_NOTE.matcher(value).find() || SYMBOL_NOTE.matcher(value).find());
         }
         return false;
     }
@@ -441,7 +471,11 @@ public class MarkdownGenerator implements Closeable {
             return false;
         }
         char last = trimmed.charAt(trimmed.length() - 1);
-        return Character.isLowerCase(last) || last == ',' || last == ';' || last == '-' || last == '–';
+        if (last == '-' || last == '–') {
+            // a drawn line ("———-") leaves no sentence open
+            return trimmed.length() > 1 && "-–—".indexOf(trimmed.charAt(trimmed.length() - 2)) < 0;
+        }
+        return Character.isLowerCase(last) || last == ',' || last == ';';
     }
 
     private static boolean startsLowerCase(String text) {
@@ -618,7 +652,7 @@ public class MarkdownGenerator implements Closeable {
             // Tagged PDF artifacts remain raw lines. Only the untagged
             // pipeline groups them into semantic paragraphs.
             if (content instanceof TextLine) {
-                writeSingleLine((TextLine) content);
+                writeSingleLine((TextLine) content, false);
                 writeContentsSeparator();
             } else if (isSupportedContent(content)) {
                 write(content);
@@ -652,10 +686,12 @@ public class MarkdownGenerator implements Closeable {
             writeFootnoteList(list);
             return;
         }
-        String parentIndent = listIndent;
+        String outerIndent = listIndent;
         for (ListItem item : list.getListItems()) {
+            String parentIndent = outerIndent + contentsIndent(item, outerIndent);
             String itemText = cleanFooter(GeneratorUtils.getTextFromLines(item.getLines(), OutputType.MD));
             String marker = "";
+            int labelLeft = Math.max(0, item.getLabelLength());
             if (!isInsideTable()) {
                 marker = listItemMarker(list.getNumberingStyle(), itemText, item.getLabelLength());
                 if (itemText.regionMatches(true, 0, "DOI:", 0, 4)
@@ -666,12 +702,16 @@ public class MarkdownGenerator implements Closeable {
                     marker = "";
                 } else if (markerReplacesLabel(list.getNumberingStyle(), marker)) {
                     itemText = stripListLabel(itemText, item.getLabelLength());
+                    labelLeft = 0;
                 }
                 markdownWriter.write(parentIndent);
                 markdownWriter.write(marker);
             }
-            markdownWriter.write(getCorrectMarkdownString(itemText));
-            writeLineBreak();
+            // A label left in the text ("a.", "II.") is numbering, not emphasis.
+            markdownWriter.write(styledText(itemText, item.getLines(), labelLeft, false));
+            if (!isInsideTable() || item != list.getLastListItem() || !item.getContents().isEmpty()) {
+                writeLineBreak();
+            }
 
             List<IObject> itemContents = item.getContents();
             if (!itemContents.isEmpty()) {
@@ -695,7 +735,29 @@ public class MarkdownGenerator implements Closeable {
                 listIndent = parentIndent;
             }
         }
-        listIndent = parentIndent;
+        listIndent = outerIndent;
+    }
+
+    private static final Pattern CONTENTS_ENTRY = Pattern.compile("^(\\d{1,2})(\\.\\d{1,2})*\\s.*\\s\\d{1,4}$");
+    private String contentsChapter;
+
+    /**
+     * A table of contents runs on over the page: "2.4 Definitional Techniques 92" on top of
+     * the next page still belongs under chapter 2 at the foot of the page before.
+     */
+    private String contentsIndent(ListItem item, String outerIndent) {
+        if (!outerIndent.isEmpty() || isInsideTable() || item.getLabelLength() > 0 || item.getLinesNumber() == 0) {
+            return "";
+        }
+        Matcher entry = CONTENTS_ENTRY.matcher(GeneratorUtils.getTextFromLines(item.getLines(), OutputType.TXT).strip());
+        if (!entry.matches()) {
+            contentsChapter = null;
+        } else if (entry.group(2) == null) {
+            contentsChapter = entry.group(1);
+        } else if (entry.group(1).equals(contentsChapter)) {
+            return repeatSpace(2);
+        }
+        return "";
     }
 
     /**
@@ -921,16 +983,22 @@ public class MarkdownGenerator implements Closeable {
         if (textNode instanceof SemanticHeading) {
             value = PART_HEADING.matcher(value).replaceFirst("$1t$2");
         }
-        writeProse(value);
+        writeProse(value, MarkdownEmphasis.linesOf(textNode), textNode instanceof SemanticHeading);
     }
 
-    private void writeProse(String value) throws IOException {
+    /** The text escaped for Markdown, with its emphasis when that is asked for. */
+    private String styledText(String value, List<TextLine> lines, int plainPrefix, boolean heading) {
+        return emphasis ? MarkdownEmphasis.resolve(getCorrectMarkdownString(
+                MarkdownEmphasis.mark(value, lines, plainPrefix, heading, isInsideTable())), isInsideTable() && !isInsidePipeTable()) : getCorrectMarkdownString(value);
+    }
+
+    private void writeProse(String value, List<TextLine> lines, boolean heading) throws IOException {
         // Preserve the literal footnote marker on source credits. Otherwise
         // CommonMark interprets the credit itself as an unordered list.
         if (value.startsWith("* Modified from ") || value.startsWith("* Adapted from ") || value.startsWith("* Source:")) {
             markdownWriter.write("\\");
         }
-        markdownWriter.write(getCorrectMarkdownString(cleanFooter(value)));
+        markdownWriter.write(styledText(cleanFooter(value), lines, 0, heading));
     }
 
 
@@ -1051,27 +1119,27 @@ public class MarkdownGenerator implements Closeable {
             if (above.find() && below.find() && first.getValue().trim().endsWith(".")
                     && Integer.parseInt(above.group(1)) + 1 == Integer.parseInt(below.group(1))) {
                 if (isFootnoteSized(textNode.getFontSize())) {
-                    writeFootnoteDefinition(GeneratorUtils.getTextFromLines(List.of(first), OutputType.MD));
-                    writeFootnoteDefinition(GeneratorUtils.getTextFromLines(List.of(last), OutputType.MD));
+                    writeFootnoteDefinition(GeneratorUtils.getTextFromLines(List.of(first), OutputType.MD), List.of(first));
+                    writeFootnoteDefinition(GeneratorUtils.getTextFromLines(List.of(last), OutputType.MD), List.of(last));
                     return;
                 }
-                writeSingleLine(first);
+                writeSingleLine(first, false);
                 writeContentsSeparator();
-                writeSingleLine(last);
+                writeSingleLine(last, false);
                 return;
             }
         }
         if (!isInsideTable() && isFootnoteSized(textNode.getFontSize())) {
             String value = GeneratorUtils.getTextFromTextNode(textNode, OutputType.MD);
-            if (NOTE_PARAGRAPH.matcher(value.trim()).find() && writeFootnoteDefinition(value)) {
+            if (NOTE_PARAGRAPH.matcher(value.trim()).find() && writeFootnoteDefinition(value, MarkdownEmphasis.linesOf(textNode))) {
                 return;
             }
         }
         writeSemanticTextNode(textNode);
     }
 
-    private void writeSingleLine(TextLine line) throws IOException {
-        markdownWriter.write(getCorrectMarkdownString(GeneratorUtils.getTextFromLines(List.of(line), OutputType.MD)));
+    private void writeSingleLine(TextLine line, boolean heading) throws IOException {
+        markdownWriter.write(styledText(GeneratorUtils.getTextFromLines(List.of(line), OutputType.MD), List.of(line), 0, heading));
     }
 
     /**
@@ -1153,11 +1221,11 @@ public class MarkdownGenerator implements Closeable {
                                 subtitle.getFirstTextChunk().getFontName())) {
                     subtitleStyle = subtitle;
                     subtitleParentLevel = headingLevel;
-                    writeSingleLine(title);
+                    writeSingleLine(title, true);
                     writeContentsSeparator();
                     markdownWriter.write(MarkdownSyntax.HEADING_LEVEL.repeat(Math.min(6, headingLevel + 1)));
                     markdownWriter.write(MarkdownSyntax.SPACE);
-                    writeSingleLine(subtitle);
+                    writeSingleLine(subtitle, true);
                     return;
                 }
             }
@@ -1234,9 +1302,7 @@ public class MarkdownGenerator implements Closeable {
         for (int i = 0; i < chunks.size(); i++) {
             TextChunk chunk = chunks.get(i);
             // Expand presentation ligatures before dictionary-based line joins.
-            // Full NFKC would also change unrelated symbols such as ™.
-            String value = chunk.getValue().replace("ﬁ", "fi").replace("ﬂ", "fl")
-                    .replace("ﬀ", "ff").replace("ﬃ", "ffi").replace("ﬄ", "ffl");
+            String value = expandLigatures(chunk.getValue());
             if (i > 0 && !joined.get(i) && !GeneratorUtils.areFlush(chunks, i)
                     && GeneratorUtils.needsChunkSeparator(stringBuilder, value)) {
                 stringBuilder.append(' ');
@@ -1262,6 +1328,12 @@ public class MarkdownGenerator implements Closeable {
                 previous = chunk;
             }
         }
+    }
+
+    /** Full NFKC would also change unrelated symbols such as ™. */
+    static String expandLigatures(String value) {
+        return value.replace("ﬁ", "fi").replace("ﬂ", "fl")
+                .replace("ﬀ", "ff").replace("ﬃ", "ffi").replace("ﬄ", "ffl");
     }
 
     static final char FOOTNOTE_MARKER_START = '\u0001';

@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
  *   ("DOI: 10.4324/9781003437499-3 7"), which also came out as a one-item list;</li>
  *   <li>a lone page number ("41");</li>
  *   <li>a running head that repeats a heading of the document followed or preceded by a
- *   page number ("Summary and questions 43", "Introduction 3").</li>
+ *   page number ("Summary and questions 43", "Introduction 3", "Preface xv").</li>
  * </ul>
  * Only single-line elements inside the top or bottom margin band of the page qualify.
  */
@@ -52,9 +52,12 @@ public final class PageFurnitureProcessor {
     private static final double MARGIN_BAND = 0.15;
     private static final Pattern DOI_LINE = Pattern.compile(
             "(?i)(?:doi:?\\s*)?10\\.\\d{4,9}/\\S+(?:\\s+\\d{1,4})?");
-    private static final Pattern FOLIO = Pattern.compile("\\d{1,4}|[ivxlc]{1,6}");
-    private static final Pattern TITLE_THEN_FOLIO = Pattern.compile("(.{3,100}?)\\s+\\d{1,4}");
-    private static final Pattern FOLIO_THEN_TITLE = Pattern.compile("\\d{1,4}\\s+(.{3,100})");
+    /** Front matter is numbered in lower-case Roman numerals ("Preface xv", "viii Contents"). */
+    private static final String ROMAN = "[ivxlc]{1,6}";
+    private static final Pattern FOLIO = Pattern.compile("\\d{1,4}|" + ROMAN);
+    private static final Pattern TITLE_THEN_FOLIO = Pattern.compile("(.{3,100}?)\\s+(?:\\d{1,4}|" + ROMAN + ")");
+    private static final Pattern ROMAN_RUNNING_HEAD = Pattern.compile("\\p{Lu}.{2,99}?\\s+" + ROMAN + "|" + ROMAN + "\\s+\\p{Lu}.{2,99}");
+    private static final Pattern FOLIO_THEN_TITLE = Pattern.compile("(?:\\d{1,4}|" + ROMAN + ")\\s+(.{3,100})");
 
     private PageFurnitureProcessor() {
     }
@@ -87,6 +90,9 @@ public final class PageFurnitureProcessor {
                     result.add(object);
                     continue;
                 }
+                if (object instanceof SemanticHeading) {
+                    StaticLayoutContainers.getHeadings().remove(object);
+                }
                 SemanticHeaderOrFooter furniture = new SemanticHeaderOrFooter(type);
                 List<IObject> furnitureContents = new ArrayList<>(1);
                 furnitureContents.add(object);
@@ -99,11 +105,12 @@ public final class PageFurnitureProcessor {
     }
 
     static SemanticType furnitureType(IObject object, BoundingBox page, Set<String> headingTexts) {
-        if (object instanceof SemanticHeaderOrFooter || object instanceof SemanticHeading) {
+        if (object instanceof SemanticHeaderOrFooter) {
             return null;
         }
         String text = singleLineText(object);
-        if (text == null) {
+        // A heading may well end in a number ("Chapter 5"), but not in a Roman page number.
+        if (text == null || object instanceof SemanticHeading && !ROMAN_RUNNING_HEAD.matcher(text.trim()).matches()) {
             return null;
         }
         double height = page.getHeight();

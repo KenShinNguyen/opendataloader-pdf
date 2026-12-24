@@ -347,6 +347,10 @@ listed under the page after a `<!-- PDF annotations: page N -->` marker. With
 `"list"`, the text stays untouched and everything is listed. Hidden annotations are
 skipped and password fields never show their value. The default is `"off"`.
 
+With `markdown_emphasis=True` (`--markdown-emphasis`), bold, italic and subscript
+text is marked as the fonts tell it: `**premises**`, `*why*`, `H<sub>2</sub>O`. It is
+off by default, so the text stays as it was for search and indexing.
+
 For merged table cells, add `markdown_with_html=True` in a viewer that supports
 HTML. Embedded images increase file size and require a viewer that accepts data
 URIs. With `image_output="off"`, available figure descriptions still appear as

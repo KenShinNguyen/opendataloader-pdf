@@ -34,6 +34,7 @@ import java.util.regex.Pattern;
  */
 public class CaptionProcessor {
 
+    private static final int MIN_CUT_PROSE_LINES = 3;
     private static final double CAPTION_PROBABILITY = 0.75;
 
     private static final double CAPTION_VERTICAL_OFFSET_RATIO = 1;
@@ -162,6 +163,14 @@ public class CaptionProcessor {
                 textSize * CAPTION_VERTICAL_OFFSET_RATIO);
     }
 
+    /** A paragraph beside the figure that goes on in the next column or on the next page. */
+    static boolean isCutProse(SemanticTextNode node) {
+        String value = node.getValue() == null ? "" : node.getValue().trim();
+        return node.getLinesNumber() >= MIN_CUT_PROSE_LINES && !value.isEmpty()
+                && !FIGURE_LABEL.matcher(value).find()
+                && (Character.isLowerCase(value.charAt(value.length() - 1)) || value.endsWith(","));
+    }
+
     private static void acceptImageCaption(List<IObject> contents, SemanticFigure imageNode,
                                            SemanticTextNode previousNode, SemanticTextNode nextNode) {
         if (imageNode.getImages().isEmpty()) {
@@ -178,7 +187,7 @@ public class CaptionProcessor {
             captionProbability = nextCaptionProbability;
             captionNode = nextNode;
         }
-        if (captionProbability >= CAPTION_PROBABILITY) {
+        if (captionProbability >= CAPTION_PROBABILITY && !isCutProse(captionNode)) {
             SemanticCaption semanticCaption = new SemanticCaption(captionNode);
             contents.set(captionNode.getIndex(), semanticCaption);
             semanticCaption.setLinkedContentId(imageNode.getRecognizedStructureId());

@@ -127,6 +127,15 @@ CLI_OPTIONS: List[Dict[str, Any]] = [
         "description": "Allow HTML tags inside Markdown output for complex structures such as multi-row-span tables. Implies --format markdown.",
     },
     {
+        "name": "markdown-emphasis",
+        "python_name": "markdown_emphasis",
+        "short_name": None,
+        "type": "boolean",
+        "required": False,
+        "default": False,
+        "description": "Mark bold (**), italic (*) and subscript (<sub>) text in Markdown output, as told by the fonts. Implies --format markdown.",
+    },
+    {
         "name": "text-page-separator",
         "python_name": "text_page_separator",
         "short_name": None,

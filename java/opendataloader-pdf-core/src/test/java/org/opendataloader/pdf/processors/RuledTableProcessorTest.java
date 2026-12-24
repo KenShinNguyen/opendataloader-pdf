@@ -561,6 +561,34 @@ class RuledTableProcessorTest {
     }
 
     @Test
+    void cellsWithTheirOwnListsStayInOneRow() {
+        List<IObject> contents = new ArrayList<>();
+        for (double y : new double[]{700, 670, 480}) {
+            contents.add(rule(y));
+        }
+        contents.add(text("Traditional", 200, 688));
+        contents.add(text("Informal", 300, 688));
+        contents.add(text("logic course", 200, 676));
+        contents.add(text("logic course", 300, 676));
+        contents.add(text("Recommended", 105, 658));
+        contents.add(text("Optional", 105, 468));
+        for (int i = 0; i < 15; i++) {
+            if (i < 6) {
+                contents.add(text("Chapter " + (i + 1), 200, 658 - 12 * i));
+            }
+            contents.add(text("Section " + (i + 1), 300, 658 - 12 * i));
+        }
+        contents.add(text("Chapter 9", 200, 468));
+        contents.add(text("Section 9", 300, 468));
+
+        List<TableBorder> tables = RuledTableProcessor.detectTables(contents);
+
+        assertEquals(1, tables.size());
+        assertEquals(3, tables.get(0).getNumberOfRows(), "header, recommended and optional material");
+        assertEquals(3, tables.get(0).getNumberOfColumns());
+    }
+
+    @Test
     void aTintedPanelBehindTheRowsIsNotAFigure() {
         List<IObject> contents = ruledRows();
         contents.add(0, new LineChunk(0, 250, 400, 250, 705, 310));

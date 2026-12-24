@@ -72,6 +72,7 @@ public class Config {
     private boolean isGenerateTaggedPDF = false;
     private boolean useStructTree = false;
     private boolean useHTMLInMarkdown = false;
+    private boolean markdownEmphasis = false;
     private boolean addImageToMarkdown = false;
     // "?" rather than a plain space: a glyph whose font has no ToUnicode mapping
     // for it (common in badly-subsetted fonts used for vector map/chart labels)
@@ -188,13 +189,14 @@ public class Config {
     /**
      * Checks if Markdown output generation is enabled.
      * <p>
-     * Markdown generation is automatically enabled if {@link #isAddImageToMarkdown()} or
-     * {@link #isUseHTMLInMarkdown()} is true.
+     * Markdown generation is automatically enabled if {@link #isAddImageToMarkdown()},
+     * {@link #isUseHTMLInMarkdown()} or {@link #isMarkdownEmphasis()} is true.
      *
      * @return true if Markdown output should be generated, false otherwise.
      */
     public boolean isGenerateMarkdown() {
-        return isGenerateMarkdown || isAddImageToMarkdown() || isUseHTMLInMarkdown();
+        return isGenerateMarkdown || isAddImageToMarkdown() || isUseHTMLInMarkdown()
+            || isMarkdownEmphasis();
     }
 
     /**
@@ -321,6 +323,25 @@ public class Config {
      */
     public void setUseHTMLInMarkdown(boolean useHTMLInMarkdown) {
         this.useHTMLInMarkdown = useHTMLInMarkdown;
+    }
+
+    /**
+     * Checks if bold, italic and subscript text is marked up in the Markdown output.
+     *
+     * @return true if emphasis is written, false for plain text.
+     */
+    public boolean isMarkdownEmphasis() {
+        return markdownEmphasis;
+    }
+
+    /**
+     * Enables or disables {@code **bold**}, {@code *italic*} and {@code <sub>} in Markdown output.
+     * Enabling this will also enable {@link #isGenerateMarkdown()}.
+     *
+     * @param markdownEmphasis true to mark emphasis, false for plain text.
+     */
+    public void setMarkdownEmphasis(boolean markdownEmphasis) {
+        this.markdownEmphasis = markdownEmphasis;
     }
 
     /**

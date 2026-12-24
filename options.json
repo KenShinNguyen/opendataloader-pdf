@@ -105,6 +105,14 @@
       "description": "Allow HTML tags inside Markdown output for complex structures such as multi-row-span tables. Implies --format markdown."
     },
     {
+      "name": "markdown-emphasis",
+      "shortName": null,
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "Mark bold (**), italic (*) and subscript (<sub>) text in Markdown output, as told by the fonts. Implies --format markdown."
+    },
+    {
       "name": "text-page-separator",
       "shortName": null,
       "type": "string",

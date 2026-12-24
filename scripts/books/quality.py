@@ -38,7 +38,8 @@ def split_pages(text, expected):
     if [int(m[1]) for m in matches] != list(expected) or not matches or text[:matches[0].start()].strip():
         raise ValueError("Missing, duplicate or out-of-order PDF page markers")
     ends = [m.start() for m in matches[1:]] + [len(text)]
-    return {int(m[1]): unicodedata.normalize("NFC", text[m.end():end].strip())
+    # The first line may be indented: a nested list that runs on from the page before.
+    return {int(m[1]): unicodedata.normalize("NFC", re.sub(r"\A(?:[ \t]*\r?\n)*(?:[ \t]+(?![ \t]*- ))?", "", text[m.end():end]).rstrip())
             for m, end in zip(matches, ends)}
 
 
@@ -304,7 +305,12 @@ def broken_sentences(source, result):
 
 def assess(ref, md):
     text = plain(md)
-    source, result = tokens(ref.text), tokens(text)
+    source = tokens(ref.text)
+    # A drawn diagram becomes an image that keeps its labels as the description.
+    for alt, _ in IMAGE.findall(md):
+        if alt and not Counter(tokens(alt)) - Counter(source):
+            text += "\n" + alt
+    result = tokens(text)
     matches = sum((Counter(source) & Counter(result)).values())
     coverage = matches / len(source) if source else None
     issues = []
