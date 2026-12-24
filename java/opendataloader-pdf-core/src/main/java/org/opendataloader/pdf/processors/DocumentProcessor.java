@@ -381,6 +381,7 @@ public class DocumentProcessor {
             }
 
             warnAboutImageOnlyPages(contents, pagesToProcess);
+            PageGraphicsProcessor.process(contents, config);
 
             // Structured processing is always enabled — auto-tagging needs headings,
             // lists, tables, and captions regardless of output format flags.
@@ -451,6 +452,7 @@ public class DocumentProcessor {
                 // Re-enable once detection precision and target resolution are in
                 // place. (Remaining hardening is tracked in the internal tasks tracker.)
                 // new TableOfContentsProcessor().processTableOfContents(contents);
+                contents.replaceAll(pageContents -> pageContents == null ? null : PlainListProcessor.process(pageContents));
                 ListProcessor.processLists(contents, false);
             }
 

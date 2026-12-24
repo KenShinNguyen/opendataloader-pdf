@@ -237,6 +237,10 @@ public class CLIOptions {
     private static final String HTML_IN_MARKDOWN_DESC =
             "Allow HTML tags inside Markdown output for complex structures such as multi-row-span tables. "
                     + "Implies --format markdown.";
+    public static final String MARKDOWN_EMPHASIS_LONG_OPTION = "markdown-emphasis";
+    private static final String MARKDOWN_EMPHASIS_DESC =
+            "Mark bold (**), italic (*) and subscript (<sub>) text in Markdown output, as told by the fonts. "
+                    + "Implies --format markdown.";
 
     // ===== Export Options (internal) =====
     public static final String EXPORT_OPTIONS_LONG_OPTION = "export-options";
@@ -271,6 +275,8 @@ public class CLIOptions {
                     MARKDOWN_PAGE_SEPARATOR_DESC, true),
             new OptionDefinition(HTML_IN_MARKDOWN_LONG_OPTION, null, "boolean", false,
                     HTML_IN_MARKDOWN_DESC, true),
+            new OptionDefinition(MARKDOWN_EMPHASIS_LONG_OPTION, null, "boolean", false,
+                    MARKDOWN_EMPHASIS_DESC, true),
             new OptionDefinition(TEXT_PAGE_SEPARATOR_LONG_OPTION, null, "string", null, TEXT_PAGE_SEPARATOR_DESC, true),
             new OptionDefinition(HTML_PAGE_SEPARATOR_LONG_OPTION, null, "string", null, HTML_PAGE_SEPARATOR_DESC, true),
             new OptionDefinition(IMAGE_OUTPUT_LONG_OPTION, null, "string", "external", IMAGE_OUTPUT_DESC, true),
@@ -376,6 +382,9 @@ public class CLIOptions {
         }
         if (commandLine.hasOption(CLIOptions.HTML_IN_MARKDOWN_LONG_OPTION)) {
             config.setUseHTMLInMarkdown(true);
+        }
+        if (commandLine.hasOption(CLIOptions.MARKDOWN_EMPHASIS_LONG_OPTION)) {
+            config.setMarkdownEmphasis(true);
         }
         if (commandLine.hasOption(CLIOptions.MARKDOWN_IMAGE_LONG_OPTION)) {
             config.setGenerateMarkdown(true);

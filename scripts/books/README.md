@@ -106,3 +106,12 @@ Chạy lại ở chế độ FULL để có ảnh đối chiếu tại các tran
 - `check-table-rows` báo trang có các ô thẳng hàng trong PDF nhưng Markdown không còn giữ chúng cùng hàng. Trang đó được kèm ảnh để đối chiếu, các hàng bị mất được ghi trong báo cáo.
 - Không thêm khoảng trắng ở chỗ PDF in liền, ví dụ chỉ số dưới (`r1`), dấu ngoặc kép và số thập phân bị đổi phông.
 - Ghi chú cuối trang, dòng nguồn, nhãn hình và chân trang in nhỏ không còn thành tiêu đề.
+
+### Kiểu chữ, sơ đồ và mục lục trong phiên bản 9
+
+- Chữ đậm, chữ nghiêng và chỉ số dưới được giữ bằng `**…**`, `*…*` và `<sub>…</sub>`, ví dụ thuật ngữ được định nghĩa hoặc `H<sub>2</sub>O`. Số trang và số bài tập in đậm không được đánh dấu. Chữ trong bảng HTML chỉ giữ chỉ số dưới.
+- Sơ đồ vẽ bằng hộp, mũi tên và nhãn ngắn trên nền màu được cắt thành một ảnh. Các nhãn nằm trong phần mô tả ảnh. Chế độ TEXT vẫn ghi nhãn thành chữ.
+- Mục lục đánh số được lồng theo số chương và số mục. Các từ xếp thành cột ngắn dưới câu dẫn trở thành danh sách.
+- Dải màu tràn mép lặp từ ba ảnh trong sách bị bỏ. Số trang La Mã cạnh tên phần, ví dụ `Preface xv`, không còn lọt vào nội dung.
+- Bảng có đường ngang giữa các hàng được nhận cả khi mỗi ô chứa danh sách riêng dài ngắn khác nhau. Mỗi tham chiếu như `Chapter 3` đứng trên một dòng của ô.
+- Đoạn văn bị ngắt giữa trang được nối lại. Gạch nối chỉ dùng để xuống dòng được bỏ khi nối, ví dụ `experi-` và `ence`.

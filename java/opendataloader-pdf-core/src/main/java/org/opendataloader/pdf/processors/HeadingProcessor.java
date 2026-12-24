@@ -504,6 +504,9 @@ public class HeadingProcessor {
             }
         } else if (content instanceof PDFList) {
             PDFList list = (PDFList) content;
+            if (PlainListProcessor.isContentsList(list)) {
+                return;
+            }
             ListItem listItem = list.getFirstListItem();
             SemanticTextNode textNode = convertListItemToSemanticTextNode(listItem);
             textNodes.add(textNode);

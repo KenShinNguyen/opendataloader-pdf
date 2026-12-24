@@ -31,6 +31,8 @@ export interface ConvertOptions {
   markdownPageSeparator?: string;
   /** Allow HTML tags inside Markdown output for complex structures such as multi-row-span tables. Implies --format markdown. */
   markdownWithHtml?: boolean;
+  /** Mark bold (**), italic (*) and subscript (<sub>) text in Markdown output, as told by the fonts. Implies --format markdown. */
+  markdownEmphasis?: boolean;
   /** Separator between pages in text output. Use %page-number% for page numbers. Default: none */
   textPageSeparator?: string;
   /** Separator between pages in HTML output. Use %page-number% for page numbers. Default: none */
@@ -94,6 +96,7 @@ export interface CliOptions {
   readingOrder?: string;
   markdownPageSeparator?: string;
   markdownWithHtml?: boolean;
+  markdownEmphasis?: boolean;
   textPageSeparator?: string;
   htmlPageSeparator?: string;
   imageOutput?: string;
@@ -162,6 +165,9 @@ export function buildConvertOptions(cliOptions: CliOptions): ConvertOptions {
   }
   if (cliOptions.markdownWithHtml) {
     convertOptions.markdownWithHtml = true;
+  }
+  if (cliOptions.markdownEmphasis) {
+    convertOptions.markdownEmphasis = true;
   }
   if (cliOptions.textPageSeparator !== undefined && cliOptions.textPageSeparator !== null) {
     convertOptions.textPageSeparator = cliOptions.textPageSeparator;
@@ -289,6 +295,9 @@ export function buildArgs(options: ConvertOptions): string[] {
   }
   if (options.markdownWithHtml) {
     args.push('--markdown-with-html');
+  }
+  if (options.markdownEmphasis) {
+    args.push('--markdown-emphasis');
   }
   if (options.textPageSeparator !== undefined && options.textPageSeparator !== null) {
     args.push('--text-page-separator', String(options.textPageSeparator));

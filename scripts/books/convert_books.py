@@ -14,6 +14,7 @@ import tempfile
 import uuid
 import time
 
+import emphasis
 from layout import clipped_header
 from fidelity import consolidate_notices, drop_running_head, repair, repeated_notices, running_heads
 from reading import write_reading_files, write_report
@@ -29,7 +30,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 8
+VERSION = 9
 NATIVE = "OPENDATALOADER_PDF_NATIVE"
 
 
@@ -88,7 +89,7 @@ def extract(source, target, mode, tagged, pages, retry=False):
                     image_output="external" if images else "off",
                     image_dir=out / "media" if images else None,
                     markdown_with_html=images, markdown_page_separator=MARKER,
-                    annotation_output="list",
+                    annotation_output="list", markdown_emphasis=True,
                     table_method="default" if retry else "cluster",
                     pages=",".join(map(str, pages)) if retry else None)
             md = out / (source.stem + ".md")
@@ -99,7 +100,19 @@ def extract(source, target, mode, tagged, pages, retry=False):
                 structure.rename(out / "structure.json")
             md.rename(out / "pages.txt")
             out.rename(target)
-    return split_annotations(read_pages(target, pages))[0]
+    return {n: emphasis.split(text)[0] for n, text in split_annotations(read_pages(target, pages))[0].items()}
+
+
+def restore_emphasis(cache, pages, reports):
+    """Bring bold, italic and subscript text back after the repairs, which compare plain text."""
+    retried = [item["page"] for item in reports if item.get("retry") not in (None, "failed")]
+    styled = {"fast": read_pages(cache / "fast", list(pages))}
+    if retried:
+        styled["retry"] = read_pages(cache / "retry", retried)
+    for item in reports:
+        n = item["page"]
+        text = split_annotations({n: styled[item["pass"]][n]})[0][n]
+        pages[n] = emphasis.restore(pages[n], emphasis.split(text)[1])
 
 
 def read_pages(target, pages):
@@ -301,6 +314,7 @@ def book(source, output, logs, mode, engine, force=False):
         tagged = bool(pdfium.raw.FPDFCatalog_IsTagged(doc))
         pages = extract(source, cache / "fast", mode, tagged, range(1, len(doc) + 1))
         reports = choose_pages(source, doc, pages, cache, mode, engine)
+    restore_emphasis(cache, pages, reports)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         staged = Path(temp) / "ready"
         staged.mkdir()

@@ -313,7 +313,7 @@ public class TableBorderProcessor {
         List<IObject> newContents = TableBorderProcessor.processTableBorders(contents, pageNumber);
         newContents = TextLineProcessor.processTextLines(newContents);
         List<List<IObject>> contentsList = new ArrayList<>(1);
-        contentsList.add(newContents);
+        contentsList.add(PlainListProcessor.processReferenceCell(newContents));
         ListProcessor.processLists(contentsList, true);
         newContents = contentsList.get(0);
         newContents = ParagraphProcessor.processParagraphs(newContents);

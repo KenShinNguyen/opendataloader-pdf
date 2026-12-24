@@ -89,6 +89,12 @@ def join_prose(source, md):
             continue
         phrase = " ".join(left[-4:] + right[:4])
         if reference.count(" " + phrase + " ") == 1:
+            broken = re.search(r"([^\W\d_]+)-$", a)
+            rest = re.match(r"[^\W\d_]+", b)
+            # PDFium marks a hyphen that only breaks the line; compounds are restored already.
+            if broken and rest and f"{broken[1]}\x02{rest[0]}" in source:
+                blocks[i - 1], blocks[i] = a[:-1], ""
+                continue
             blocks[i - 1] = a
             blocks[i] = "" if a.endswith("-") else " "
     return "".join(blocks)

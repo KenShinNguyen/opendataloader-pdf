@@ -708,6 +708,17 @@ class CLIOptionsTest {
     }
 
     @Test
+    void testCreateConfig_markdownEmphasisImpliesMarkdown() throws ParseException {
+        Config config = CLIOptions.createConfigFromCommandLine(
+            parser.parse(options, new String[]{"--markdown-emphasis", testPdf.getAbsolutePath()}));
+
+        assertTrue(config.isMarkdownEmphasis());
+        assertTrue(config.isGenerateMarkdown());
+        assertFalse(CLIOptions.createConfigFromCommandLine(
+            parser.parse(options, new String[]{testPdf.getAbsolutePath()})).isMarkdownEmphasis());
+    }
+
+    @Test
     void testCreateConfig_formatMarkdownWithHtmlEmitsDeprecationWarning() throws ParseException {
         String stderr = captureStderr(() -> {
             String[] args = {"--format", "markdown-with-html", testPdf.getAbsolutePath()};

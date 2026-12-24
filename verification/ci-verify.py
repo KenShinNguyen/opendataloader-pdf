@@ -77,7 +77,7 @@ COVERED_OPTIONS = {
     "--sanitize", "--content-safety-off", "--use-struct-tree",
     "--table-method", "--reading-order", "--threads",
     "--image-output", "--image-format", "--image-dir",
-    "--markdown-with-html",
+    "--markdown-with-html", "--markdown-emphasis",
     "--markdown-page-separator", "--text-page-separator", "--html-page-separator",
     "--image-resolution", "--space-ratio",
 }
@@ -740,6 +740,40 @@ def verify_markdown_with_html() -> None:
                   f"warning: {(result.stdout + result.stderr)[:200]!r}")
             ok = False
         record("--format markdown-with-images (deprecated, BC + warning)", ok)
+
+
+# ---------------------------------------------------------------------------
+# --markdown-emphasis
+#
+# Comparison: off by default, and the marks are the only thing it adds.
+# ---------------------------------------------------------------------------
+
+def verify_markdown_emphasis() -> None:
+    print("\n--- --markdown-emphasis ---")
+
+    if not os.path.exists(PDF_MULTIPAGE):
+        record("--markdown-emphasis [SKIPPED: fixture missing]", None)
+        return
+
+    texts = []
+    for flags in ([], ["--markdown-emphasis"]):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = run_cli([
+                PDF_MULTIPAGE, "--format", "markdown", "--pages", "1-3",
+                "--image-output", "off", *flags, "--output-dir", tmpdir,
+            ])
+            md_file = _find_file_by_ext(tmpdir, ".md")
+            ok = result.returncode == 0 and md_file is not None
+            texts.append(Path(md_file).read_text(encoding="utf-8") if ok else "")
+    plain, marked = texts
+    marks = re.compile(r"(?<![\\*])\*{1,2}[^*\n]+\*")
+    strip = lambda text: re.sub(r"[*\\]|</?(?:sub|strong|em)>", "", text)
+    ok = bool(plain) and not marks.search(plain) and bool(marks.search(marked)) \
+        and strip(plain) == strip(marked)
+    if not ok:
+        print(f"       [--markdown-emphasis] plain {len(plain)} chars, marked {len(marked)} chars, "
+              f"marked runs {len(marks.findall(marked))}")
+    record("--markdown-emphasis", ok)
 
 
 # ---------------------------------------------------------------------------
@@ -1553,6 +1587,7 @@ def main() -> None:
     verify_input_validation()
     verify_folder_summary()
     verify_markdown_with_html()
+    verify_markdown_emphasis()
     verify_sanitization_rules()
 
     # ------------------------------------------------------------------

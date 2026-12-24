@@ -202,8 +202,11 @@ public class RuledTableProcessor extends AbstractTableProcessor {
             }
         }
         for (TableBorder table : detectRuledRows(contents, rules, bands)) {
-            // a table found in one or a few of the rows is a wrapped row taken for a table
-            if (result.stream().allMatch(found -> !overlap(found, table) || isPieceOf(found, table))) {
+            // a table found in one or a few of the rows is a wrapped row taken for a table,
+            // and so is one that puts every line of a cell's own list in a row
+            boolean ragged = hasRaggedRow(contents, table);
+            if (result.stream().allMatch(found -> !overlap(found, table) || isPieceOf(found, table)
+                || ragged && isInside(found, table))) {
                 result.removeIf(found -> overlap(found, table));
                 result.add(table);
             }
@@ -217,6 +220,53 @@ public class RuledTableProcessor extends AbstractTableProcessor {
             && piece.getTopY() - piece.getBottomY() < MAX_PIECE_RATIO * (table.getTopY() - table.getBottomY());
     }
 
+    private static boolean isInside(TableBorder piece, TableBorder table) {
+        return piece.getTopY() <= table.getTopY() + SAME_Y_EPSILON
+            && piece.getBottomY() >= table.getBottomY() - SAME_Y_EPSILON;
+    }
+
+    /**
+     * Whether some row holds cells that each list their own entries ("Chapter 3 / Chapter 4 /
+     * ..." beside a list twice as long): every cell fills its lines from the top without a
+     * gap, the row label is shorter than the lists, and the lists end on different lines. The
+     * lines of a group of ordinary rows are filled alike in all data columns.
+     */
+    private static boolean hasRaggedRow(List<IObject> contents, TableBorder table) {
+        int columns = table.getNumberOfColumns();
+        if (columns < 3) {
+            return false;
+        }
+        double[] edges = new double[columns + 1];
+        for (int column = 0; column < columns; column++) {
+            edges[column] = table.getLeftX(column);
+        }
+        edges[columns] = table.getRightX(columns - 1);
+        boolean ragged = false;
+        for (TableBorderRow row : table.getRows()) {
+            if (row.getRowNumber() == 0) {
+                continue;
+            }
+            List<Line> lines = collectLines(contents, row.getTopY(), row.getBottomY(), edges[0], edges[columns]);
+            int[] filled = new int[columns];
+            for (int index = 0; index < lines.size(); index++) {
+                boolean[] cells = filledColumns(lines.get(index), edges);
+                for (int column = 0; column < columns; column++) {
+                    if (cells[column] && filled[column]++ != index) {
+                        return false;
+                    }
+                }
+            }
+            int shortest = Integer.MAX_VALUE;
+            int longest = 0;
+            for (int column = 1; column < columns; column++) {
+                shortest = Math.min(shortest, filled[column]);
+                longest = Math.max(longest, filled[column]);
+            }
+            ragged |= filled[0] < shortest && longest - shortest >= MIN_RAGGED_LINES;
+        }
+        return ragged;
+    }
+
     private static boolean overlap(TableBorder first, TableBorder second) {
         return first.getBottomY() < second.getTopY() && first.getTopY() > second.getBottomY()
             && first.getLeftX() < second.getRightX() && first.getRightX() > second.getLeftX();
@@ -227,9 +277,11 @@ public class RuledTableProcessor extends AbstractTableProcessor {
     /** A table that fills less than this share of the ruled rows is only a piece of them. */
     private static final double MAX_PIECE_RATIO = 0.6;
     /** A row of wrapped cells is at most this many lines high. */
-    private static final int MAX_ROW_LINES = 14;
+    private static final int MAX_ROW_LINES = 20;
+    /** Cells that list their own entries differ by at least this many lines within one row. */
+    private static final int MIN_RAGGED_LINES = 4;
     /** Column gaps shared by all rows are at least this many line heights wide. */
-    private static final double ROW_COLUMN_GAP_RATIO = 0.8;
+    private static final double ROW_COLUMN_GAP_RATIO = 0.65;
     /** Lines of one open row are less than this many line heights apart. */
     private static final double OPEN_ROW_GAP_RATIO = 1.0;
 
@@ -332,6 +384,8 @@ public class RuledTableProcessor extends AbstractTableProcessor {
         boolean wrapped = false;
         int[] filledRows = new int[columns.size()];
         for (List<Line> row : rows) {
+            // the corner above the row labels may be empty, everything below it is labelled
+            boolean header = row == rows.get(0) && rows.size() > 1;
             int[] lines = new int[columns.size()];
             for (Line line : row) {
                 boolean[] filled = filledColumns(line, edges);
@@ -346,7 +400,7 @@ public class RuledTableProcessor extends AbstractTableProcessor {
                 filledRows[column] += lines[column] > 0 ? 1 : 0;
                 most = Math.max(most, lines[column]);
             }
-            if (lines[0] == 0 || filled < 2 || most > MAX_ROW_LINES) {
+            if (lines[0] == 0 && !header || filled < 2 || most > MAX_ROW_LINES) {
                 return null;
             }
             wrapped |= most > 1;

@@ -25,6 +25,7 @@ def convert(
     reading_order: Optional[str] = None,
     markdown_page_separator: Optional[str] = None,
     markdown_with_html: bool = False,
+    markdown_emphasis: bool = False,
     text_page_separator: Optional[str] = None,
     html_page_separator: Optional[str] = None,
     image_output: Optional[str] = None,
@@ -66,6 +67,7 @@ def convert(
         reading_order: Reading order algorithm. Values: off, xycut. Default: xycut
         markdown_page_separator: Separator between pages in Markdown output. Use %page-number% for page numbers. Default: none
         markdown_with_html: Allow HTML tags inside Markdown output for complex structures such as multi-row-span tables. Implies --format markdown.
+        markdown_emphasis: Mark bold (**), italic (*) and subscript (<sub>) text in Markdown output, as told by the fonts. Implies --format markdown.
         text_page_separator: Separator between pages in text output. Use %page-number% for page numbers. Default: none
         html_page_separator: Separator between pages in HTML output. Use %page-number% for page numbers. Default: none
         image_output: Image output mode. Values: off (no images), embedded (Base64 data URIs), external (file references). Default: external
@@ -131,6 +133,8 @@ def convert(
         args.extend(["--markdown-page-separator", str(markdown_page_separator)])
     if markdown_with_html:
         args.append("--markdown-with-html")
+    if markdown_emphasis:
+        args.append("--markdown-emphasis")
     if text_page_separator is not None:
         args.extend(["--text-page-separator", str(text_page_separator)])
     if html_page_separator is not None:
