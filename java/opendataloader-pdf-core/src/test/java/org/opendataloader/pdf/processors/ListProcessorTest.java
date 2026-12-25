@@ -173,4 +173,54 @@ public class ListProcessorTest {
         PDFList list = (PDFList) contents.get(0).stream().filter(o -> o instanceof PDFList).findFirst().orElseThrow();
         Assertions.assertEquals(1, list.getListItems().get(0).getLinesNumber());
     }
+
+    private static TextLine line(double left, double right, int row, String text) {
+        double bottom = 700 - 12.0 * row;
+        return new TextLine(new TextChunk(new BoundingBox(0, left, bottom, right, bottom + 10), text, 10, bottom));
+    }
+
+    private static List<IObject> process(TextLine... lines) {
+        StaticContainers.setIsIgnoreCharactersWithoutUnicode(false);
+        StaticContainers.setIsDataLoader(true);
+        StaticContainers.setAccumulatedNodeMapper(new AccumulatedNodeMapper());
+        StaticLayoutContainers.setCurrentContentId(1);
+        List<List<IObject>> contents = new ArrayList<>();
+        contents.add(new ArrayList<>(List.of(lines)));
+        ListProcessor.processLists(contents, false);
+        return ListProcessor.processListsFromTextNodes(ParagraphProcessor.processParagraphs(contents.get(0)));
+    }
+
+    @Test
+    public void testReferenceNumbersAtLineStartAreNotListItems() {
+        // "2" and "3" used to pair up as the two items of one list.
+        List<IObject> contents = process(
+            line(10, 250, 0, "The rest of the paper is as follows. Section"),
+            line(10, 250, 1, "2 reviews related work on scene text, and the"),
+            line(10, 250, 2, "distortion will be complicated. As shown in Fig."),
+            line(10, 250, 3, "3, the characters in the image become slanted."));
+        Assertions.assertEquals(1, contents.size());
+        Assertions.assertTrue(contents.get(0) instanceof SemanticParagraph);
+        Assertions.assertEquals(4, ((SemanticParagraph) contents.get(0)).getLinesNumber());
+    }
+
+    @Test
+    public void testReferenceNumberClosingSentenceStaysInParagraph() {
+        List<IObject> contents = process(
+            line(10, 250, 0, "The offsets of every part are given in Table"),
+            line(10, 250, 1, "2. The kernel sizes are given in the last row of"),
+            line(10, 250, 2, "the table, and the steps are given in Section"),
+            line(10, 250, 3, "3. They are the same for all of the other parts."));
+        Assertions.assertEquals(1, contents.size());
+        Assertions.assertEquals(4, ((SemanticParagraph) contents.get(0)).getLinesNumber());
+    }
+
+    @Test
+    public void testItemsEndingInReferenceWordStayAList() {
+        List<IObject> contents = process(
+            line(10, 250, 0, "1. Read the introduction and the next Section"),
+            line(10, 250, 1, "2. Answer all of the questions on the first page"),
+            line(10, 250, 2, "3. Compare the answers with those of your group"));
+        Assertions.assertEquals(1, contents.size());
+        Assertions.assertEquals(3, ((PDFList) contents.get(0)).getNumberOfListItems());
+    }
 }

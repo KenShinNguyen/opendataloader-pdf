@@ -20,6 +20,7 @@ import org.verapdf.wcag.algorithms.entities.content.TextLine;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -34,6 +35,16 @@ public class BulletedParagraphUtils {
             "󰁾󰋪󰋫󰋬󰋭󰋮󰋯󰋰󰋱󰋲󰋳󰋴󰋵󰋶󰋷󰋸󰋹󰋺󰋻󰋼";
     private static final Set<Pattern> BULLET_REGEXES = new HashSet<>();
     private static final Set<String> ARABIC_NUMBER_REGEXES = new HashSet<>();
+    /** "Section", "see Fig." or "n =" at the end of a line: the number it asks for comes next. */
+    private static final Pattern AWAITS_NUMBER = Pattern.compile("(?:^|.*[\\s(\\[“‘\"'–—-])"
+        + "(?:(?:Sections?|Secs?\\.|Figures?|Figs?\\.|Tables?|Tabs?\\.|Chapters?|Chaps?\\.|Equations?|Eqs?\\.|Eqns?\\."
+        + "|Theorem|Lemma|Corollary|Proposition|Definition|Algorithm|Appendix|Exercise|Example|Part|Page"
+        + "|Hình|Bảng|Chương|Mục|Điều|Khoản|Phần|Trang)"
+        + "|(sections?|sec\\.|figures?|figs?\\.|tables?|chapters?|equations?|pages?|pp?\\.|vol\\.|no\\."
+        + "|hình|bảng|chương|mục|điều|khoản|trang)|(=))$");
+    private static final Pattern LEADING_NUMBER = Pattern.compile("^\\d+(?:([.)])(?=\\s|$)|(,)(?!\\d)|(?=[\\s;:]|$))");
+    /** Fewer words than this before a line break are a title or a column head, not a sentence. */
+    private static final int MIN_WORDS_OF_WRAPPED_LINE = 3;
     private static final String KOREAN_NUMBERS_REGEX = "[가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도로모보소오조초코토포호구누두루무부수우주추쿠투푸후그느드르므브스으즈츠크트프흐기니디리미비시이지치키티피히]";
     /** Regular expression for Korean chapter patterns like 제1장, 제2조, 제3절. */
     public static final String KOREAN_CHAPTER_REGEX = "^(제\\d+[장조절])";
@@ -95,6 +106,58 @@ public class BulletedParagraphUtils {
             }
         }
         return false;
+    }
+
+    /**
+     * Checks if a text line starts with a list label, given the line read before it. The number
+     * of a reference broken over two lines ("see Section" / "2. In ...") is not a label.
+     *
+     * @param previousLine the line read before, may be null
+     * @param textLine the text line to check
+     * @return true if the line has a recognized label that does not continue the previous line
+     */
+    public static boolean isLabeledLine(TextLine previousLine, TextLine textLine) {
+        return isLabeledLine(textLine) && !startsWithReferenceNumber(previousLine, textLine);
+    }
+
+    /**
+     * Checks if the number a text line starts with belongs to a sentence that began on the line
+     * before: "As shown in Fig." / "3, the characters", "Section" / "2 reviews related work".
+     *
+     * @param previousLine the line read before, may be null
+     * @param textLine the text line to check
+     * @return true if the leading number is part of running text rather than a list label
+     */
+    public static boolean startsWithReferenceNumber(TextLine previousLine, TextLine textLine) {
+        if (previousLine == null || textLine.getConnectedLineArtLabel() != null) {
+            return false;
+        }
+        String value = textLine.getValue().trim();
+        Matcher number = LEADING_NUMBER.matcher(value);
+        if (!number.find()) {
+            return false;
+        }
+        String previousValue = previousLine.getValue().trim();
+        if (previousValue.split("\\s+").length < MIN_WORDS_OF_WRAPPED_LINE) {
+            return false;
+        }
+        Matcher reference = AWAITS_NUMBER.matcher(previousValue);
+        if (!reference.matches()) {
+            return false;
+        }
+        if (number.group(1) != null && (reference.group(1) != null || LEADING_NUMBER.matcher(previousValue).find())) {
+            // "1. Read the next section" / "2. Answer ..." are two items
+            return false;
+        }
+        return !hasRoomFor(previousLine, textLine, number.end());
+    }
+
+    /** Whether the line above ends early enough to have held the first characters of the line below. */
+    private static boolean hasRoomFor(TextLine previousLine, TextLine textLine, int length) {
+        boolean isRightAbove = previousLine.getBottomY() >= textLine.getCenterY()
+            && previousLine.getLeftX() < textLine.getRightX() && textLine.getLeftX() < previousLine.getRightX();
+        double characterWidth = textLine.getBoundingBox().getWidth() / Math.max(1, textLine.getValue().length());
+        return isRightAbove && previousLine.getRightX() + characterWidth * (length + 1) < textLine.getRightX();
     }
 
     /**

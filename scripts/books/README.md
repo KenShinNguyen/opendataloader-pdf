@@ -115,3 +115,8 @@ Chạy lại ở chế độ FULL để có ảnh đối chiếu tại các tran
 - Dải màu tràn mép lặp từ ba ảnh trong sách bị bỏ. Số trang La Mã cạnh tên phần, ví dụ `Preface xv`, không còn lọt vào nội dung.
 - Bảng có đường ngang giữa các hàng được nhận cả khi mỗi ô chứa danh sách riêng dài ngắn khác nhau. Mỗi tham chiếu như `Chapter 3` đứng trên một dòng của ô.
 - Đoạn văn bị ngắt giữa trang được nối lại. Gạch nối chỉ dùng để xuống dòng được bỏ khi nối, ví dụ `experi-` và `ence`.
+
+### Tham chiếu ngắt dòng trong phiên bản 10
+
+- Số của tham chiếu bị ngắt xuống dòng ở lại trong câu, ví dụ `Section` / `2 reviews…`, `Fig.` / `3, the characters` hoặc `Chương` / `4`. Trước đây dòng sau có thể thành mục danh sách `2. reviews…`. Công thức ngắt sau dấu `=` cũng được giữ liền.
+- Số bài tập đứng riêng một dòng ghi `9.`, không còn thành `9. .`.

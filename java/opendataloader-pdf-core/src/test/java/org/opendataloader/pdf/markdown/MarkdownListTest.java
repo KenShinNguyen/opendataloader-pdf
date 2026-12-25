@@ -212,4 +212,9 @@ class MarkdownListTest {
     void theDelimiterIsNotWrittenTwice() {
         assertThat(renderItem(NumberingStyleNames.ARABIC_NUMBERS, "2. To examine", 1)).isEqualTo("2. To examine");
     }
+
+    @Test
+    void itemOfOnlyANumberKeepsOneDelimiter() {
+        assertThat(renderItem(NumberingStyleNames.ARABIC_NUMBERS, "9.", 1)).isEqualTo("9. ");
+    }
 }

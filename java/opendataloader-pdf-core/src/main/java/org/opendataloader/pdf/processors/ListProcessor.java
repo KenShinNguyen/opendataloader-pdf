@@ -160,6 +160,7 @@ public class ListProcessor {
 
     private static List<TextListInterval> getTextLabelListIntervals(List<List<IObject>> contents) {
         List<TextListInterval> listIntervals = new ArrayList<>();
+        TextLine previousLine = null;
         for (List<IObject> pageContents : contents) {
             for (int i = 0; i < pageContents.size(); i++) {
                 IObject content = pageContents.get(i);
@@ -169,6 +170,11 @@ public class ListProcessor {
                 TextLine line = (TextLine) content;
                 String value = line.getValue();
                 if (value.isEmpty() || line.isHiddenText()) {
+                    continue;
+                }
+                boolean isReference = BulletedParagraphUtils.startsWithReferenceNumber(previousLine, line);
+                previousLine = line;
+                if (isReference) {
                     continue;
                 }
                 ListItemTextInfo listItemTextInfo = createListItemTextInfo(i, line, value);
@@ -392,7 +398,7 @@ public class ListProcessor {
                 return false;
             }
         }
-        if (BulletedParagraphUtils.isLabeledLine(currentLine)) {
+        if (BulletedParagraphUtils.isLabeledLine(listLine, currentLine)) {
             return false;
         }
         if (currentLine.isListLine()) {
@@ -435,12 +441,18 @@ public class ListProcessor {
 
     private static List<ListItemTextInfo> calculateTextChildrenInfo(List<SemanticTextNode> textNodes) {
         List<ListItemTextInfo> textChildrenInfo = new ArrayList<>(textNodes.size());
+        TextLine previousLine = null;
         for (int i = 0; i < textNodes.size(); i++) {
             SemanticTextNode textNode = textNodes.get(i);
             if (textNode.isSpaceNode() || textNode.isEmpty()) {
                 continue;
             }
             TextLine line = textNode.getFirstNonSpaceLine();
+            boolean isReference = BulletedParagraphUtils.startsWithReferenceNumber(previousLine, line);
+            previousLine = textNode.getLastLine();
+            if (isReference) {
+                continue;
+            }
             TextLine secondLine = textNode.getNonSpaceLine(1);
             textChildrenInfo.add(new ListItemTextInfo(i, textNode.getSemanticType(),
                     line, line.getValue(), secondLine == null));
