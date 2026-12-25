@@ -30,7 +30,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 9
+VERSION = 10
 NATIVE = "OPENDATALOADER_PDF_NATIVE"
 
 

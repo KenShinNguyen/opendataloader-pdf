@@ -216,7 +216,7 @@ public class ParagraphProcessor {
         if (!areTextBlocksHaveSameTextSize(previousBlock, nextBlock)) {
             return false;
         }
-        if (BulletedParagraphUtils.isLabeledLine(nextBlock.getFirstLine())) {
+        if (BulletedParagraphUtils.isLabeledLine(previousBlock.getLastLine(), nextBlock.getFirstLine())) {
             return false;
         }
         if (isStyledApart(previousBlock.getLastLine(), nextBlock.getFirstLine())) {
@@ -282,7 +282,7 @@ public class ParagraphProcessor {
         if (!areTextBlocksHaveSameTextSize(previousBlock, nextBlock)) {
             return false;
         }
-        if (BulletedParagraphUtils.isLabeledLine(nextBlock.getFirstLine())) {
+        if (BulletedParagraphUtils.isLabeledLine(previousBlock.getLastLine(), nextBlock.getFirstLine())) {
             return false;
         }
         if (nextBlock.isHasStartLine()) {
@@ -373,7 +373,7 @@ public class ParagraphProcessor {
         if (!areTextBlocksHaveSameTextSize(previousBlock, nextBlock)) {
             return false;
         }
-        if (BulletedParagraphUtils.isLabeledLine(nextBlock.getFirstLine())) {
+        if (BulletedParagraphUtils.isLabeledLine(previousBlock.getLastLine(), nextBlock.getFirstLine())) {
             return false;
         }
         if (previousBlock.getLastLine().getLeftX() < nextBlock.getFirstLine().getLeftX() ||
@@ -397,7 +397,7 @@ public class ParagraphProcessor {
         if (nextBlock.isHasStartLine()) {
             return false;
         }
-        if (BulletedParagraphUtils.isLabeledLine(nextBlock.getFirstLine())) {
+        if (BulletedParagraphUtils.isLabeledLine(previousBlock.getLastLine(), nextBlock.getFirstLine())) {
             return false;
         }
         if (!BulletedParagraphUtils.isLabeledLine(previousBlock.getFirstLine())) {
@@ -486,7 +486,7 @@ public class ParagraphProcessor {
         if (!areTextBlocksHaveSameTextSize(previousBlock, nextBlock)) {
             return false;
         }
-        if (BulletedParagraphUtils.isLabeledLine(nextBlock.getFirstLine())) {
+        if (BulletedParagraphUtils.isLabeledLine(previousBlock.getLastLine(), nextBlock.getFirstLine())) {
             return false;
         }
         if (!CaptionUtils.areOverlapping(previousBlock.getLastLine(), nextBlock.getFirstLine().getBoundingBox())) {

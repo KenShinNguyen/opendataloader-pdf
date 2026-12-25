@@ -917,8 +917,9 @@ public class MarkdownGenerator implements Closeable {
         }
         int start = labelLength;
         // The label can be reported without its delimiter ("1" of "1. target"); the marker has one.
-        if (Character.isDigit(itemText.charAt(start - 1)) && start + 1 < itemText.length()
-                && ".)".indexOf(itemText.charAt(start)) >= 0 && itemText.charAt(start + 1) == ' ') {
+        if (Character.isDigit(itemText.charAt(start - 1)) && start < itemText.length()
+                && ".)".indexOf(itemText.charAt(start)) >= 0
+                && (start + 1 == itemText.length() || itemText.charAt(start + 1) == ' ')) {
             start++;
         }
         while (start < itemText.length() && itemText.charAt(start) == ' ') {
