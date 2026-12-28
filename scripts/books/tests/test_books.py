@@ -79,12 +79,43 @@ class BookTests(unittest.TestCase):
                 patch.object(books, "inspect_page", side_effect=[KeyboardInterrupt,
                              Reference("Original", "text", False)]):
             with self.assertRaises(KeyboardInterrupt):
-                books.book(self.source, self.target, self.logs, "text", None)
+                books.book(self.source, self.target, self.logs, "text", None,
+                           engine_identity={"fixture": 1})
             self.assertFalse(self.target.exists())
-            self.assertFalse(books.book(self.source, self.target, self.logs, "text", None)[1])
-            self.assertTrue(books.book(self.source, self.target, self.logs, "text", None)[1])
+            self.assertFalse(books.book(self.source, self.target, self.logs, "text", None,
+                                        engine_identity={"fixture": 1})[1])
+            self.assertTrue(books.book(self.source, self.target, self.logs, "text", None,
+                                       engine_identity={"fixture": 1})[1])
             self.assertEqual(convert.call_count, 1)
             self.assertEqual(convert.call_args.kwargs["image_output"], "off")
+
+    def test_changed_or_unknown_engine_identity_never_skips(self):
+        def write(**options):
+            out = options["output_dir"]
+            (out / "Kinh tế.md").write_text("<!-- PDF page 1 -->\nOriginal", encoding="utf-8")
+
+        with patch.object(books, "convert", side_effect=write) as convert, \
+                patch.object(books, "inspect_page", side_effect=lambda page: Reference("Original", "text", False)):
+            for identity, skipped in [({"jar": "a"}, False), ({"jar": "a"}, True),
+                                      ({"jar": "b"}, False), (None, False), (None, False)]:
+                result, actual = books.book(self.source, self.target, self.logs, "text", None,
+                                             engine_identity=identity)
+                self.assertEqual(actual, skipped)
+                self.assertEqual(result["settings"]["engine_identity"], identity)
+            self.assertEqual(convert.call_count, 4)
+
+    def test_unknown_engine_does_not_reuse_interrupted_checkpoint(self):
+        def write(**options):
+            out = options["output_dir"]
+            (out / "Kinh tế.md").write_text("<!-- PDF page 1 -->\nOriginal", encoding="utf-8")
+
+        with patch.object(books, "convert", side_effect=write) as convert, \
+                patch.object(books, "inspect_page", side_effect=[KeyboardInterrupt, Reference("Original", "text", False)]):
+            with self.assertRaises(KeyboardInterrupt):
+                books.book(self.source, self.target, self.logs, "text", None, engine_identity=None)
+            self.assertFalse(books.book(self.source, self.target, self.logs, "text", None,
+                                        engine_identity=None)[1])
+            self.assertEqual(convert.call_count, 2)
 
     def test_scan_needs_ocr_and_checkpoint_is_reused(self):
         scan = Reference("", "scan", False)

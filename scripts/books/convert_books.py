@@ -23,6 +23,7 @@ from PIL import Image
 import pypdfium2 as pdfium
 from opendataloader_pdf import convert
 
+from identity import UNSET, cache_identity, digest
 from ocr import Tesseract
 from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
                      prefer_retry, recover_dois, split_annotations, split_pages, strip_page_numbers, tokens)
@@ -50,14 +51,6 @@ def explain(exc):
     lines = [line for line in (getattr(exc, "stderr", None) or "").splitlines()
              if line.strip() and not line.startswith("Picked up ")]
     return "\n".join([str(exc), *lines[:5]])
-
-
-def digest(path):
-    result = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            result.update(chunk)
-    return result.hexdigest()
 
 
 def write_json(path, value):
@@ -112,7 +105,7 @@ def restore_emphasis(cache, pages, reports):
     for item in reports:
         n = item["page"]
         text = split_annotations({n: styled[item["pass"]][n]})[0][n]
-        pages[n] = emphasis.restore(pages[n], emphasis.split(text)[1])
+        pages[n] = emphasis.restore(pages[n], emphasis.split(text)[1], item["issues"])
 
 
 def read_pages(target, pages):
@@ -290,17 +283,22 @@ def publish(staged, output, logs):
         raise
 
 
-def book(source, output, logs, mode, engine, force=False):
+def book(source, output, logs, mode, engine, force=False, *, engine_identity=UNSET):
+    if engine_identity is UNSET:
+        engine_identity = cache_identity(engine)
     settings = {"version": VERSION, "pdf_sha256": digest(source), "source": source.name,
-                "mode": mode, "ocr": engine.languages if engine else None}
-    key = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+                "mode": mode, "ocr": engine.languages if engine else None,
+                "engine_identity": engine_identity}
+    key = (hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+           if engine_identity is not None else uuid.uuid4().hex)
     if output.exists():
         if not (output / REPORT).is_file() or output.is_symlink():
             raise FileExistsError(f"Thư mục chưa được quản lý: {output}")
         previous = read_json(output / REPORT)
         if previous.get("tool") != "odl-books":
             raise FileExistsError(f"Không ghi đè thư mục có sẵn: {output}")
-        if not force and previous["settings"] == settings and previous["files"] == manifest(output):
+        if (not force and engine_identity is not None and previous["settings"] == settings
+                and previous["files"] == manifest(output)):
             if not any(set(p["issues"]) & {"ocr-failed", "ocr-empty"} or p.get("retry") == "failed"
                        for p in previous["pages"]):
                 return previous, True
@@ -382,6 +380,7 @@ def main(argv=None):
             logging.exception("Không thể chạy Tesseract")
     logging.info("%d PDF | %s | OCR: %s", len(sources), args.mode, engine.languages if engine else "off")
     use_bundled_engine()
+    engine_identity = cache_identity(engine)
     failures = []
     reviews = 0
     errors = 0
@@ -397,7 +396,7 @@ def main(argv=None):
             if source.with_suffix("").is_dir():
                 output = output.with_name(relative.name)
             report, skipped = book(source, output, logs,
-                                   args.mode, engine, args.force)
+                                   args.mode, engine, args.force, engine_identity=engine_identity)
             logging.info("%s %s", "Bỏ qua" if skipped else "Đã xuất", report["status"])
             key = report["settings"]["pdf_sha256"]
             if key in seen:
