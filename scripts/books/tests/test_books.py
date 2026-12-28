@@ -79,12 +79,43 @@ class BookTests(unittest.TestCase):
                 patch.object(books, "inspect_page", side_effect=[KeyboardInterrupt,
                              Reference("Original", "text", False)]):
             with self.assertRaises(KeyboardInterrupt):
-                books.book(self.source, self.target, self.logs, "text", None)
+                books.book(self.source, self.target, self.logs, "text", None,
+                           engine_identity={"fixture": 1})
             self.assertFalse(self.target.exists())
-            self.assertFalse(books.book(self.source, self.target, self.logs, "text", None)[1])
-            self.assertTrue(books.book(self.source, self.target, self.logs, "text", None)[1])
+            self.assertFalse(books.book(self.source, self.target, self.logs, "text", None,
+                                        engine_identity={"fixture": 1})[1])
+            self.assertTrue(books.book(self.source, self.target, self.logs, "text", None,
+                                       engine_identity={"fixture": 1})[1])
             self.assertEqual(convert.call_count, 1)
             self.assertEqual(convert.call_args.kwargs["image_output"], "off")
+
+    def test_changed_or_unknown_engine_identity_never_skips(self):
+        def write(**options):
+            out = options["output_dir"]
+            (out / "Kinh tế.md").write_text("<!-- PDF page 1 -->\nOriginal", encoding="utf-8")
+
+        with patch.object(books, "convert", side_effect=write) as convert, \
+                patch.object(books, "inspect_page", side_effect=lambda page: Reference("Original", "text", False)):
+            for identity, skipped in [({"jar": "a"}, False), ({"jar": "a"}, True),
+                                      ({"jar": "b"}, False), (None, False), (None, False)]:
+                result, actual = books.book(self.source, self.target, self.logs, "text", None,
+                                             engine_identity=identity)
+                self.assertEqual(actual, skipped)
+                self.assertEqual(result["settings"]["engine_identity"], identity)
+            self.assertEqual(convert.call_count, 4)
+
+    def test_unknown_engine_does_not_reuse_interrupted_checkpoint(self):
+        def write(**options):
+            out = options["output_dir"]
+            (out / "Kinh tế.md").write_text("<!-- PDF page 1 -->\nOriginal", encoding="utf-8")
+
+        with patch.object(books, "convert", side_effect=write) as convert, \
+                patch.object(books, "inspect_page", side_effect=[KeyboardInterrupt, Reference("Original", "text", False)]):
+            with self.assertRaises(KeyboardInterrupt):
+                books.book(self.source, self.target, self.logs, "text", None, engine_identity=None)
+            self.assertFalse(books.book(self.source, self.target, self.logs, "text", None,
+                                        engine_identity=None)[1])
+            self.assertEqual(convert.call_count, 2)
 
     def test_scan_needs_ocr_and_checkpoint_is_reused(self):
         scan = Reference("", "scan", False)
@@ -102,18 +133,62 @@ class BookTests(unittest.TestCase):
                 self.assertIn("verify-ocr", result[0]["issues"])
         engine.read.assert_called_once()
 
-    def test_smart_only_drops_repeated_tiny_unlabelled_icons(self):
+    def test_smart_deduplicates_assets_without_losing_image_occurrences(self):
         media = self.root / "fast" / "media"
         media.mkdir(parents=True)
+        # A repeating small equation symbol is indistinguishable from a
+        # decorative icon using only its dimensions and byte hash.
+        symbol = Image.new("RGB", (32, 32), "white")
+        symbol.putpixel((10, 10), (0, 0, 0))
         for i in range(1, 5):
-            Image.new("RGB", (32, 32)).save(media / f"imageFile{i}.png")
+            symbol.save(media / f"imageFile{i}.png")
         pages = {n: f"![](<media/imageFile{n}.png>)" for n in range(1, 4)}
         pages[4] = "![Biểu đồ](<media/imageFile4.png>)"
         reports = [{"page": n, "issues": [], "pass": "fast"} for n in pages]
         books.export_media(self.target, self.root, "smart", pages, reports)
-        self.assertEqual(pages[1], "")
+        assets = list((self.target / "media").glob("*.png"))
+        self.assertEqual(len(assets), 1)
+        self.assertEqual(sum(text.count(assets[0].name) for text in pages.values()), 4)
+        self.assertTrue(all(not item["issues"] for item in reports))
         self.assertIn("Biểu đồ", pages[4])
-        self.assertEqual(len(list((self.target / "media").glob("*.png"))), 1)
+
+        opt_in = self.root / "filtered"
+        pages = {n: f"![](<media/imageFile{n}.png>)" for n in range(1, 4)}
+        pages[4] = "![Biểu đồ](<media/imageFile4.png>)"
+        reports = [{"page": n, "issues": [], "pass": "fast"} for n in pages]
+        books.export_media(opt_in, self.root, "smart", pages, reports, drop_small_icons=True)
+        self.assertEqual([pages[n] for n in range(1, 4)], ["", "", ""])
+        self.assertIn("Biểu đồ", pages[4])
+        self.assertEqual(len(list((opt_in / "media").glob("*.png"))), 1)
+        for n, item in enumerate(reports[:3], start=1):
+            self.assertEqual(item["icons_removed"], 1)
+            self.assertEqual(item["issues"], ["icons-removed"])
+            self.assertEqual(item["removed_icons"],
+                             [{"name": f"imageFile{n}.png", "sha256": books.digest(assets[0])}])
+        self.assertFalse(reports[3]["issues"])
+
+    def test_image_filter_setting_invalidates_previous_output(self):
+        def write(**options):
+            out = options["output_dir"]
+            for i in range(1, 4):
+                Image.new("RGB", (16, 16)).save(out / "media" / f"imageFile{i}.png")
+            refs = "\n".join(f"![](<media/imageFile{i}.png>)" for i in range(1, 4))
+            (out / "Kinh tế.md").write_text("<!-- PDF page 1 -->\nOriginal\n" + refs, encoding="utf-8")
+
+        with patch.object(books, "convert", side_effect=write) as convert, \
+                patch.object(books, "inspect_page", side_effect=lambda page: Reference("Original", "text", False)):
+            for drop, skipped in [(False, False), (False, True), (True, False), (True, True), (False, False)]:
+                report, actual = books.book(self.source, self.target, self.logs, "smart", None,
+                                            engine_identity={"fixture": 1}, drop_small_icons=drop)
+                self.assertEqual(actual, skipped)
+                self.assertEqual(report["settings"]["drop_small_icons"], drop)
+                self.assertEqual("icons-removed" in report["pages"][0]["issues"], drop)
+            self.assertEqual(convert.call_count, 3)
+
+    def test_filter_flag_rejected_for_full_mode(self):
+        with self.assertRaises(SystemExit) as error:
+            books.main(["--mode", "full", "--drop-small-icons"])
+        self.assertEqual(error.exception.code, 2)
 
     def test_older_executable_gives_way_to_the_bundled_engine(self):
         with patch.dict(os.environ, {books.NATIVE: "/old/opendataloader-pdf"}):

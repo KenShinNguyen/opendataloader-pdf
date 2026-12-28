@@ -82,7 +82,7 @@ jobs:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     permissions:
-      contents: write
+      contents: read
     strategy:
       # One platform failing must not cancel the others' uploads.
       fail-fast: false
@@ -97,7 +97,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           # a dispatch for a release builds that tag's code; otherwise the triggering ref
-          ref: ${{ inputs.release-tag || github.ref }}
+          ref: ${{ inputs.release-tag != '' && format('refs/tags/{0}', inputs.release-tag) || github.ref }}
+          persist-credentials: false
 
       - name: Version and archive name
         env:
@@ -198,18 +199,77 @@ jobs:
             -f markdown -o "$dir/out" "$dir/Báo cáo tài chính.pdf"
           test -s "$dir/out/Báo cáo tài chính.md"
 
+      - name: Record the source commit built on this runner
+        run: git rev-parse HEAD > "$RUNNER_TEMP/SOURCE_COMMIT"
+
       - name: Keep archive as workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARCHIVE_BASE }}
-          path: ${{ env.ARCHIVE }}
+          path: |
+            ${{ env.ARCHIVE }}
+            ${{ runner.temp }}/SOURCE_COMMIT
+          if-no-files-found: error
           retention-days: 14
 
-      - name: Attach archive to the release
-        if: inputs.upload-to-release || inputs.release-tag != ''
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ inputs.release-tag || github.ref_name }}
-          files: ${{ env.ARCHIVE }}
+  # No repository code runs with a write token. PRs and artifact-only runs
+  # never enter this job. On recovery the existing release is required; a
+  # same-named asset is never replaced (including in a concurrent retry).
+  attach:
+    needs: [platforms, build]
+    if: >-
+      ${{ !cancelled() && needs.platforms.result == 'success'
+          && (needs.build.result == 'success' || needs.build.result == 'failure')
+          && ((github.event_name == 'push' && github.ref_type == 'tag' && inputs.upload-to-release)
+              || (github.event_name == 'workflow_dispatch' && inputs.release-tag != ''
+                  && github.ref_name == github.event.repository.default_branch)) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.platforms.outputs.include) }}
+    steps:
+      - name: Resolve exact release and expected asset name
+        id: target
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release-tag || github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]
+          version="${TAG#v}"
+          [[ -z "$INPUT_VERSION" || "$INPUT_VERSION" == 0.0.0 || "$INPUT_VERSION" == "$version" ]]
+          case "$PLATFORM" in
+            windows-x64) ext=zip ;;
+            linux-x64|linux-arm64|macos-arm64) ext=tar.gz ;;
+            *) exit 1 ;;
+          esac
+          base="opendataloader-pdf-$version-$PLATFORM"
+          echo "artifact=$base" >> "$GITHUB_OUTPUT"
+          echo "file=$base.$ext" >> "$GITHUB_OUTPUT"
+      - name: Download this run's smoke-tested native archive
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ steps.target.outputs.artifact }}
+          path: verified
+      - name: Attach only to an existing release; never replace an asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release-tag || github.ref_name }}
+          FILE: ${{ steps.target.outputs.file }}
+        run: |
+          set -euo pipefail
+          test -s "verified/$FILE"
+          test ! -L "verified/$FILE"
+          test -f verified/SOURCE_COMMIT
+          test ! -L verified/SOURCE_COMMIT
+          [[ "$(cat verified/SOURCE_COMMIT)" =~ ^[a-f0-9]{40}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$(cat verified/SOURCE_COMMIT)"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName \
+            --jq .tagName | grep -Fx -- "$TAG"
+          gh release upload "$TAG" "verified/$FILE" --repo "$GITHUB_REPOSITORY"

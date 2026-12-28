@@ -12,8 +12,13 @@ on:
       - 'verification/**'
       - 'samples/**'
       - 'schema.json'
+      - 'options.json'
       - 'package.json'
       - '.github/workflows/**'
+  # Verify the approved review branch before opening a pull request. This
+  # workflow has read-only repository permissions and does not publish releases.
+  push:
+    branches: [upgrade/dots-review-dec28]
   workflow_dispatch:
 
 concurrency:
@@ -50,8 +55,18 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
 
+      - name: Check generated SDK options for drift
+        run: |
+          npm run generate-options
+          git diff --exit-code -- node/opendataloader-pdf/src python/opendataloader-pdf/src
+
       - name: Markdown quality and outline tests
         run: python scripts/test_markdown_quality.py
+
+      - name: Books archive and source identity tests
+        run: |
+          python scripts/test_package_books.py
+          python scripts/test_release_assets.py
 
       - name: Ruff (Python)
         working-directory: python/opendataloader-pdf
@@ -142,26 +157,43 @@ jobs:
           retention-days: 7
 
       - name: Upload coverage to Codecov
+        # The dedicated review branch is for build verification only.
+        if: github.event_name != 'push'
         uses: codecov/codecov-action@v7
         with:
           files: java/opendataloader-pdf-core/target/site/jacoco/jacoco.xml
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
-      - name: Assemble Windows book converter with this build's wheel
+      - name: Test Books Python utilities
         run: |
-          mkdir windows-books
-          cp scripts/books/*.bat scripts/books/*.py scripts/books/README.md scripts/books/requirements.txt windows-books/
-          cp scripts/check-markdown-quality.py python/opendataloader-pdf/dist/*.whl windows-books/
           python -m pip install -r scripts/books/requirements.txt
           python -m unittest discover -s scripts/books/tests -v
 
-      - name: Upload Windows book converter
+      - name: Verify a scanned Vietnamese page with real CPU OCR
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie
+          mkdir -p "$RUNNER_TEMP/books-ocr/PDF"
+          cp scripts/books/tests/fixtures/books-smoke.pdf "$RUNNER_TEMP/books-ocr/PDF/Fixture.pdf"
+          python scripts/books/convert_books.py --root "$RUNNER_TEMP/books-ocr" --mode full --ocr vie+eng
+          python scripts/verify-books-smoke.py "$RUNNER_TEMP/books-ocr/MARKDOWN/Fixture" --ocr vie+eng
+
+      # Staging inputs only. Do not call this a downloadable desktop bundle:
+      # the launcher and the package itself must first pass on the target OS.
+      - name: Save the wheel and its exact source identity
+        run: |
+          mkdir books-wheel
+          cp python/opendataloader-pdf/dist/*.whl books-wheel/
+          git rev-parse HEAD > books-wheel/SOURCE_COMMIT
+
+      - name: Upload Books build inputs
         uses: actions/upload-artifact@v7
         with:
-          name: windows-books
-          path: windows-books/
-          retention-days: 90
+          name: books-wheel
+          path: books-wheel/
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
@@ -222,32 +254,46 @@ jobs:
               sys.exit(f"expected non-empty output, found: {list(out.glob('*'))}")
           print("ok:", txt.name.encode("unicode_escape").decode())
 
-      - name: Download Windows book converter
+      - name: Download Books build inputs
         uses: actions/download-artifact@v7
         with:
-          name: windows-books
-          path: windows-books
+          name: books-wheel
+          path: books-wheel
 
-      - name: Exercise the double-click launchers and skip an unchanged Unicode book
+      - name: Assemble and verify the Windows archive before launcher testing
+        run: |
+          python scripts/package-books.py make --platform windows --wheel-dir books-wheel --bundle-dir books-dist
+          python scripts/package-books.py check --platform windows --bundle-dir books-dist --extract-dir tested-books
+
+      - name: Exercise archived launchers and skip an unchanged Unicode book
         shell: pwsh
         env:
           ODL_NO_PAUSE: '1'
         run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'books-env'
           $root = Join-Path $env:RUNNER_TEMP 'Kho sách'
           New-Item -ItemType Directory -Force -Path "$root/PDF"
-          Copy-Item samples/pdf/lorem.pdf "$root/PDF/Kinh tế.pdf"
+          Copy-Item scripts/books/tests/fixtures/books-smoke.pdf "$root/PDF/Kinh tế.pdf"
           foreach ($launcher in 'Convert-Books', 'Text', 'Full', 'Full') {
-            & "./windows-books/$launcher.bat" --root "$root" --ocr off
+            & "./tested-books/WindowsBooks/$launcher.bat" --root "$root" --ocr off
             if ($LASTEXITCODE -ne 0) { throw "Launcher failed: $launcher" }
           }
           $book = "$root/MARKDOWN/Kinh tế"
-          if (!(Test-Path "$book/structure.json")) { throw 'Missing full export' }
-          if (!(Select-String -SimpleMatch '<!-- PDF page 1 -->' -Path "$book/Kinh tế.md")) { throw 'Missing page marker' }
+          python scripts/verify-books-smoke.py "$book" --ocr off
+          if ($LASTEXITCODE -ne 0) { throw 'Books fixture verification failed' }
           if (!(Select-String -SimpleMatch 'Bỏ qua' -Path "$root/LOGS/conversion.log")) { throw 'Skip failed' }
+
+      - name: Upload verified Windows book converter
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-books
+          path: books-dist/
+          retention-days: 90
+          if-no-files-found: error
 
   macos-books:
     needs: test
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -259,34 +305,35 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v7
         with:
-          name: windows-books
-          path: bundle
-      - name: Check Mac launchers with the portable wheel
+          name: books-wheel
+          path: books-wheel
+      - name: Assemble and verify the Mac archive before launcher testing
         run: |
-          mkdir -p MacBooks/scripts/books
-          cp Setup-Mac.command Books.command Text.command Full.command Convert-Books.command MacBooks/
-          cp bundle/*.whl bundle/*.py bundle/README.md bundle/requirements.txt scripts/books/mac.sh MacBooks/scripts/books/
-          tar -czf MacBooks.tar.gz MacBooks
-          cp samples/pdf/lorem.pdf "$RUNNER_TEMP/lorem.pdf"
-          cd MacBooks
+          python scripts/package-books.py make --platform macos --wheel-dir books-wheel --bundle-dir books-dist
+          python scripts/package-books.py check --platform macos --bundle-dir books-dist --extract-dir tested-books
+      - name: Check Mac launchers from the verified archive
+        run: |
+          export LOCALAPPDATA="$RUNNER_TEMP/books-env"
           export ODL_BOOK_ROOT="$RUNNER_TEMP/Kho sách"
           mkdir -p "$ODL_BOOK_ROOT/PDF"
-          cp "$RUNNER_TEMP/lorem.pdf" "$ODL_BOOK_ROOT/PDF/Kinh tế.pdf"
+          cp scripts/books/tests/fixtures/books-smoke.pdf "$ODL_BOOK_ROOT/PDF/Kinh tế.pdf"
+          repo="$PWD"
+          cd tested-books/MacBooks
           for script in *.command scripts/books/mac.sh; do bash -n "$script"; done
           ./Text.command --ocr off
+          ./Convert-Books.command --ocr off
           ./Full.command --ocr off
-          ./Convert-Books.command --ocr off
-          ./Convert-Books.command --ocr off
-          book="$ODL_BOOK_ROOT/MARKDOWN/Kinh tế"
-          test -s "$book/TOC.md"
-          test -s "$book/quality-report.html"
+          ./Full.command --ocr off
+          python "$repo/scripts/verify-books-smoke.py" "$ODL_BOOK_ROOT/MARKDOWN/Kinh tế" --ocr off
           grep -q 'Bỏ qua' "$ODL_BOOK_ROOT/LOGS/conversion.log"
 
-      - uses: actions/upload-artifact@v7
+      - name: Upload verified Mac book converter
+        uses: actions/upload-artifact@v7
         with:
           name: macos-books
-          path: MacBooks.tar.gz
+          path: books-dist/
           retention-days: 90
+          if-no-files-found: error
 
   # The CLI built as a GraalVM native executable must convert exactly as the JAR
   # does. Its reachability metadata was recorded from sample runs, so a code path

@@ -1,13 +1,48 @@
 """Bold, italic and subscript text, kept aside while the page repairs compare plain text."""
+from collections import defaultdict
+from dataclasses import dataclass
 import re
 
 # Marks around whole words only: "2*3*4" in the book is not emphasis.
 RUN = re.compile(r"(?<![\w*\\])(\*{1,3})(?![\s*])([^*\n]*[^\s*\\])\1(?![\w*])|<sub>(\w{1,3})</sub>")
 HTML = re.compile(r"</?(?:strong|em)>")
 CONTEXT = 30
+TABLE_TAG = re.compile(r"<table(?:\s[^>]*)?>|</table\s*>")
 
 
-def split(md):
+@dataclass(frozen=True)
+class TableMarks:
+    plain: str
+    styled: str
+    balanced: bool
+
+
+def table_regions(md):
+    """Yield outer table regions, including nested tables.
+
+    Include malformed regions too, so a prose mark cannot migrate into a
+    table fragment whose closing/opening tag was lost in layout repair.
+    """
+    start, depth, end = 0, 0, 0
+    for match in TABLE_TAG.finditer(md):
+        if match[0].startswith("</"):
+            if depth == 0:
+                yield end, match.end(), False
+                end = match.end()
+                continue
+            depth -= 1
+            if depth == 0:
+                yield start, match.end(), True
+                end = match.end()
+        else:
+            if depth == 0:
+                start = match.start()
+            depth += 1
+    if depth:
+        yield start, len(md), False
+
+
+def split_prose(md):
     """Return the text without its marks, and each marked run with the text around it."""
     plain, runs = [], []
     for line in md.split("\n"):
@@ -24,6 +59,28 @@ def split(md):
         plain.append(text)
         runs += [(text[max(0, a - CONTEXT):a], text[a:b], text[b:b + CONTEXT], mark) for a, b, mark in spans]
     return "\n".join(plain), runs
+
+
+def split(md):
+    """Keep table emphasis separate from prose runs and their fuzzy matching.
+
+    Capture all tables (even unstyled ones) to detect duplicate tables with
+    different styling. Exact unstyled HTML includes cell positions and spans.
+    """
+    parts, runs, end = [], [], 0
+    for start, stop, balanced in table_regions(md):
+        text, marks = split_prose(md[end:start])
+        parts.append(text)
+        runs.extend(marks)
+        table = md[start:stop]
+        plain, _ = split_prose(table)
+        parts.append(plain)
+        runs.append(TableMarks(plain, table, balanced))
+        end = stop
+    text, marks = split_prose(md[end:])
+    parts.append(text)
+    runs.extend(marks)
+    return "".join(parts), runs
 
 
 def pattern(text):
@@ -44,12 +101,50 @@ def locate(md, before, run, after):
     return None
 
 
-def restore(md, runs):
+def restore(md, runs, issues=None):
     """Mark the runs that still stand at exactly one place of the repaired page."""
     places = []
-    for before, run, after, mark in runs:
+    regions = list(table_regions(md))
+    source_tables = [item for item in runs if isinstance(item, TableMarks)]
+    sequences_match = (
+        all(item.balanced for item in source_tables)
+        and all(balanced for _, _, balanced in regions)
+        and [item.plain for item in source_tables] == [md[a:b] for a, b, _ in regions]
+    )
+    originals = defaultdict(set)
+    for item in source_tables:
+        originals[item.plain].add(item.styled)
+
+    def warn():
+        if issues is not None and "check-table-emphasis" not in issues:
+            issues.append("check-table-emphasis")
+
+    if any(not item.balanced for item in source_tables) or any(not balanced for _, _, balanced in regions):
+        warn()
+    if sequences_match:
+        for item, region in zip(source_tables, regions):
+            a, b, _ = region
+            if item.plain == item.styled:
+                continue
+            # Identical unstyled tables may have DIFFERENT emphasis. If so,
+            # their identity cannot be inferred from text, even within a page.
+            if len(originals[item.plain]) == 1:
+                places.append((a, b, item.styled))
+            else:
+                warn()
+    elif any(item.styled != item.plain for item in source_tables):
+        # A disappeared table and a different table repaired into identical
+        # text must not acquire the disappeared table's style.
+        warn()
+    table_spans = [(a, b) for a, b, _ in regions]
+    for item in runs:
+        if isinstance(item, TableMarks):
+            continue
+        before, run, after, mark = item
         span = locate(md, before, run, after)
-        if span is None or any(span[0] < b and a < span[1] for a, b, _ in places):
+        if span is None or any(span[0] < b and a < span[1] for a, b in table_spans):
+            continue
+        if any(span[0] < b and a < span[1] for a, b, _ in places):
             continue
         a, b = span
         line = md[md.rfind("\n", 0, a) + 1:a]
@@ -57,8 +152,8 @@ def restore(md, runs):
             continue
         if "*" in md[max(0, a - 1):a] + md[b:b + 1]:
             continue
-        places.append((a, b, mark))
-    for a, b, mark in sorted(places, reverse=True):
         closing = "</sub>" if mark == "<sub>" else mark
-        md = md[:a] + mark + md[a:b] + closing + md[b:]
+        places.append((a, b, mark + md[a:b] + closing))
+    for a, b, replacement in sorted(places, reverse=True):
+        md = md[:a] + replacement + md[b:]
     return md

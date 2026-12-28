@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import html
 import io
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import unicodedata
 class Tesseract:
     executable: str
     languages: str
+    tessdata: Path | None = None
 
     @classmethod
     def detect(cls, requested):
@@ -33,7 +35,12 @@ class Tesseract:
         languages = [lang for lang in wanted if lang in available]
         if not languages or (requested != "auto" and languages != wanted):
             return None
-        return cls(path, "+".join(languages))
+        # Tesseract 5 reports the actual data directory, including the
+        # effect of TESSDATA_PREFIX. Older versions might not; OCR still
+        # works, but cache_identity will refuse to reuse unknown results.
+        match = re.search(r'^List of available languages in "([^"]+)"', result.stdout, re.M)
+        directory = Path(match[1]).resolve() if match else None
+        return cls(path, "+".join(languages), directory if directory and directory.is_dir() else None)
 
     def read(self, page):
         # Limit peak bitmap size on oversized posters and foldouts.
@@ -42,8 +49,11 @@ class Tesseract:
         try:
             with io.BytesIO() as data:
                 bitmap.to_pil().save(data, format="PNG", dpi=(round(scale * 72),) * 2)
+                command = [self.executable, "stdin", "stdout", "-l", self.languages]
+                if self.tessdata is not None:
+                    command.extend(["--tessdata-dir", str(self.tessdata)])
                 result = subprocess.run(
-                    [self.executable, "stdin", "stdout", "-l", self.languages],
+                    command,
                     input=data.getvalue(), capture_output=True, timeout=180, check=True)
         finally:
             bitmap.close()
