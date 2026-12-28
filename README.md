@@ -17,6 +17,14 @@ key-differentiators: [benchmark #1 PDF parser, deterministic output, bounding bo
 
 **PDF Parser for AI-ready data. Automate PDF accessibility. Open-source.**
 
+> **You are reading the KenShinNguyen fork.** The public PyPI, npm and Maven Central
+> packages (and their version badges) are published by the upstream project, not
+> by this fork. Do not use `pip install -U opendataloader-pdf` as an update for a
+> fork or Books installation. To use the fork's changes or its retained
+> `tagged-pdf` output, use the verified wheel from this repository or a source
+> checkout. Upstream moved auto-tagging out of its open-source parser in
+> [v2.6.0](https://github.com/opendataloader-project/opendataloader-pdf/releases/tag/v2.6.0).
+
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/opendataloader-project/opendataloader-pdf/blob/main/LICENSE)
 [![PyPI version](https://img.shields.io/pypi/v/opendataloader-pdf.svg)](https://pypi.org/project/opendataloader-pdf/)
 [![npm version](https://img.shields.io/npm/v/@opendataloader/pdf.svg)](https://www.npmjs.com/package/@opendataloader/pdf)
@@ -47,9 +55,50 @@ key-differentiators: [benchmark #1 PDF parser, deterministic output, bounding bo
 >
 > **Native or Java CLI?** Check the assets for your exact version in [this fork’s releases](https://github.com/KenShinNguyen/opendataloader-pdf/releases). If your OS and architecture are listed, unpack the matching native archive, keep its files together and point `OPENDATALOADER_PDF_NATIVE` to its executable. If no matching native build is listed (for example, Apple silicon in [v1.1.8](https://github.com/KenShinNguyen/opendataloader-pdf/releases/tag/v1.1.8)), use a supported JDK and the release’s Java ZIP instead; no native override is required.
 
+For the **upstream package** only, the standard install command is:
+
 ```bash
-pip install -U opendataloader-pdf
+python -m pip install -U opendataloader-pdf
 ```
+
+### Use this fork instead
+
+For the Windows/macOS Books workflow, follow the [verified artifact installation
+instructions](scripts/books/README.md); the launchers create their own isolated
+Python environment and use the wheel included in the bundle. Do not mix an
+upstream PyPI wheel with these launchers.
+
+For manual Python/CLI use of the fork, take the single `opendataloader_pdf-*.whl`
+from a successful build of **this repository at the intended commit** and
+verify its provenance and checksum as described in the same guide. Install it
+in a fresh virtual environment, keeping your upstream environment separate.
+Replace `/path/to/fork-wheel.whl` with the actual verified wheel path. Use the
+same environment to install and run the package.
+
+```bash
+python -m venv .odl-fork
+# macOS/Linux
+source .odl-fork/bin/activate
+python -m pip install "/path/to/fork-wheel.whl"
+python -m pip show opendataloader-pdf
+opendataloader-pdf --help
+```
+
+On Windows PowerShell, use the environment's Python and executable directly
+instead of activating it:
+
+```powershell
+python -m venv .odl-fork
+.\.odl-fork\Scripts\python.exe -m pip install "C:\path\to\fork-wheel.whl"
+.\.odl-fork\Scripts\python.exe -m pip show opendataloader-pdf
+.\.odl-fork\Scripts\opendataloader-pdf.exe --help
+```
+
+Match the installed version to the wheel filename and the build's source commit
+and wheel SHA-256 to `BUILD.json`, when provided. Untagged CI builds can use
+version `0.0.0`; that version alone cannot prove which commit was installed.
+For `tagged-pdf`, confirm the option is present in `--help`. Run one representative
+PDF into a new output directory before switching a real library to the new build.
 
 ```python
 import opendataloader_pdf
@@ -129,6 +178,10 @@ For large batches, the Python and Node.js SDKs automatically pass the paths and 
 
 ## Which Mode Should I Use?
 
+The PyPI commands below install **upstream**. For fork features, use the verified
+wheel instead (with `[hybrid]` on the local wheel path for its optional hybrid
+dependencies, when needed). Avoid mixing them in the same environment.
+
 | Your Document | Mode | Install | Server Command | Client Command |
 |---------------|------|---------|----------------|----------------|
 | Standard digital PDF | Fast (default) | `pip install opendataloader-pdf` | None needed | `opendataloader-pdf file1.pdf file2.pdf folder/` |
@@ -138,9 +191,12 @@ For large batches, the Python and Node.js SDKs automatically pass the paths and 
 | Vietnamese scanned PDF | Hybrid + Tesseract OCR | `pip install "opendataloader-pdf[hybrid]"` + `apt install tesseract-ocr tesseract-ocr-vie` | `opendataloader-pdf-hybrid --port 5002 --ocr-engine tesseract --ocr-lang "vie,eng"` | `opendataloader-pdf --hybrid docling-fast file1.pdf file2.pdf folder/` |
 | Mathematical formulas | Hybrid + formula | `pip install "opendataloader-pdf[hybrid]"` | `opendataloader-pdf-hybrid --enrich-formula` | `opendataloader-pdf --hybrid docling-fast --hybrid-mode full file1.pdf file2.pdf folder/` |
 | Charts needing description | Hybrid + picture | `pip install "opendataloader-pdf[hybrid]"` | `opendataloader-pdf-hybrid --enrich-picture-description` | `opendataloader-pdf --hybrid docling-fast --hybrid-mode full file1.pdf file2.pdf folder/` |
-| Untagged PDFs needing accessibility | Auto-tagging → Tagged PDF | `pip install opendataloader-pdf` | None needed | `opendataloader-pdf --format tagged-pdf file1.pdf file2.pdf folder/` |
+| Untagged PDFs needing accessibility | Auto-tagging → Tagged PDF (this fork) | [Verified fork wheel](#use-this-fork-instead) | None needed | `opendataloader-pdf --format tagged-pdf file1.pdf file2.pdf folder/` |
 
 ## Quick Start
+
+The registry-based Python, Node.js and Java examples below use upstream packages.
+For this fork, build from its checkout or install its verified wheel as above.
 
 ### Python
 
@@ -192,7 +248,10 @@ Hybrid mode combines fast local Java processing with AI backends. Simple pages s
 > **Don't combine with `--use-struct-tree` on tagged PDFs.** `--use-struct-tree` takes precedence, so the hybrid backend is **not** called (a warning is logged). If you want the hybrid backend, drop `--use-struct-tree`.
 
 ```bash
-pip install -U "opendataloader-pdf[hybrid]"
+# Upstream (PyPI)
+python -m pip install -U "opendataloader-pdf[hybrid]"
+# For the fork, instead use the verified local wheel plus its optional extra:
+# python -m pip install "/path/to/fork-wheel.whl[hybrid]"
 ```
 
 **Terminal 1** — Start the backend server:
@@ -363,7 +422,8 @@ On macOS, run **Setup-Mac.command** once, add PDFs to **~/KINDLE/PDF** and open 
 
 [Windows book converter and Vietnamese instructions](scripts/books/README.md) · [GitHub Actions builds](https://github.com/KenShinNguyen/opendataloader-pdf/actions/workflows/test-benchmark.yml)
 
-Download the **windows-books** artifact from a successful build and extract it.
+Download the **windows-books** artifact for the exact intended commit from a
+successful build; verify it as described in the setup guide before extracting it.
 Place books in the **PDF** folder and double-click **Convert-Books.bat**.
 Choose **Text.bat** to omit images or **Full.bat** for structured JSON and all
 extracted images. The converter tracks pages, resumes completed passes, checks
@@ -531,6 +591,10 @@ opendataloader_pdf.convert(
 ### Auto-Tagging
 
 Generate Tagged PDFs from untagged PDFs — output is a screen-reader-ready PDF with structure tags (headings, paragraphs, lists, tables, reading order).
+
+This feature is retained in this fork. Before following the examples, install
+and verify the [fork wheel](#use-this-fork-instead); current upstream PyPI
+releases do not provide this output format.
 
 ```python
 import opendataloader_pdf
