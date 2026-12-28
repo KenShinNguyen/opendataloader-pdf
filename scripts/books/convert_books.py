@@ -31,7 +31,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 10
+VERSION = 11
 NATIVE = "OPENDATALOADER_PDF_NATIVE"
 
 
@@ -223,7 +223,7 @@ def choose_pages(source, document, fast, cache, mode, engine):
     return list(reports.values())
 
 
-def export_media(folder, cache, mode, pages, reports):
+def export_media(folder, cache, mode, pages, reports, *, drop_small_icons=False):
     if mode == "text":
         return
     if mode == "full":
@@ -252,10 +252,13 @@ def export_media(folder, cache, mode, pages, reports):
                 prefix = "retry/" if item["pass"] == "retry" else ""
                 return match[0].replace("<media/", "<" + prefix + "media/")
             key = files[path]
-            if not match[1] and counts[key] >= 3:
+            if drop_small_icons and not match[1] and counts[key] >= 3:
                 with Image.open(path) as im:
                     if max(im.size) <= 64:
                         item["icons_removed"] = item.get("icons_removed", 0) + 1
+                        item.setdefault("removed_icons", []).append({"name": match[2], "sha256": key})
+                        if "icons-removed" not in item["issues"]:
+                            item["issues"].append("icons-removed")
                         return ""
             target = folder / "media" / (key[:24] + ".png")
             if not target.exists():
@@ -283,12 +286,13 @@ def publish(staged, output, logs):
         raise
 
 
-def book(source, output, logs, mode, engine, force=False, *, engine_identity=UNSET):
+def book(source, output, logs, mode, engine, force=False, *,
+         engine_identity=UNSET, drop_small_icons=False):
     if engine_identity is UNSET:
         engine_identity = cache_identity(engine)
     settings = {"version": VERSION, "pdf_sha256": digest(source), "source": source.name,
                 "mode": mode, "ocr": engine.languages if engine else None,
-                "engine_identity": engine_identity}
+                "engine_identity": engine_identity, "drop_small_icons": drop_small_icons}
     key = (hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
            if engine_identity is not None else uuid.uuid4().hex)
     if output.exists():
@@ -316,7 +320,7 @@ def book(source, output, logs, mode, engine, force=False, *, engine_identity=UNS
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         staged = Path(temp) / "ready"
         staged.mkdir()
-        export_media(staged, cache, mode, pages, reports)
+        export_media(staged, cache, mode, pages, reports, drop_small_icons=drop_small_icons)
         if mode == "full":
             # Keep a visual reference for layouts where plain text cannot
             # reliably represent superscripts or the order of table columns.
@@ -360,7 +364,11 @@ def main(argv=None):
     parser.add_argument("--mode", choices=["text", "smart", "full"], default="smart")
     parser.add_argument("--ocr", default="auto", help="auto, off, vie, eng, vie+eng, ...")
     parser.add_argument("--force", action="store_true", help="Rebuild and archive earlier results")
+    parser.add_argument("--drop-small-icons", action="store_true",
+                        help="SMART only: discard repeated unlabelled tiny images (may lose meaningful symbols)")
     args = parser.parse_args(argv)
+    if args.drop_small_icons and args.mode != "smart":
+        parser.error("--drop-small-icons requires --mode smart")
     root = args.root.resolve()
     inputs, outputs, logs = (root / name for name in ("PDF", "MARKDOWN", "LOGS"))
     for folder in (inputs, outputs, logs):
@@ -379,6 +387,8 @@ def main(argv=None):
         except (OSError, subprocess.SubprocessError):
             logging.exception("Không thể chạy Tesseract")
     logging.info("%d PDF | %s | OCR: %s", len(sources), args.mode, engine.languages if engine else "off")
+    if args.drop_small_icons:
+        logging.warning("Đã bật lọc ảnh nhỏ: có thể mất ký hiệu có nghĩa. Xem icons-removed trong báo cáo.")
     use_bundled_engine()
     engine_identity = cache_identity(engine)
     failures = []
@@ -396,7 +406,8 @@ def main(argv=None):
             if source.with_suffix("").is_dir():
                 output = output.with_name(relative.name)
             report, skipped = book(source, output, logs,
-                                   args.mode, engine, args.force, engine_identity=engine_identity)
+                                   args.mode, engine, args.force, engine_identity=engine_identity,
+                                   drop_small_icons=args.drop_small_icons)
             logging.info("%s %s", "Bỏ qua" if skipped else "Đã xuất", report["status"])
             key = report["settings"]["pdf_sha256"]
             if key in seen:
