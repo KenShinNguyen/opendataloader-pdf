@@ -527,7 +527,7 @@ def margins(runs, width, source, md):
     return result
 
 
-def recover(page, source, md):
+def recover(page, source, md, cited=()):
     actions = []
 
     def apply(name, fn, *args):
@@ -543,7 +543,7 @@ def recover(page, source, md):
     apply("columns", outline, source)
     if "<table>" in md:
         apply("wrapped-table", wrapped_table, source)
-    apply("numbered-lines", numbered_lines, source)
+    apply("numbered-lines", lambda text: numbered_lines(source, text, cited))
     apply("bullet-heading", bullet_headings)
     apply("sentence", interrupted, source)
     apply("list-continuation", split_items, source)
@@ -759,13 +759,16 @@ def word_boundaries(source, md):
     return "\n".join(map(fix, md.split("\n")))
 
 
-def numbered_lines(source, md):
-    """A generated, unreferenced footnote may actually be a printed list marker."""
+def numbered_lines(source, md, cited=()):
+    """A generated, unreferenced footnote may actually be a printed list marker.
+
+    cited: labels referenced anywhere in the book; endnotes sit pages away from their marks.
+    """
     lines = [" ".join(line.split()) for line in source.splitlines()]
 
     def fix(match):
         key, number, value = match.groups()
-        if md.count("[^" + key + "]") != 1:
+        if key in cited or md.count("[^" + key + "]") != 1:
             return match[0]
         if value.strip() == number + ".":
             return number + ". " + value.strip()  # Blank numbered lines of a printed form.

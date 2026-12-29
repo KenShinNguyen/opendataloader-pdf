@@ -140,9 +140,10 @@ def choose_pages(source, document, fast, cache, mode, engine):
     for ref in refs.values():
         ref.text = re.sub(r"\b[^\W\d_]{2,}\x02[^\W\d_]{2,}\b",
                           lambda m: m[0].replace("\x02", "-") if m[0].replace("\x02", "-") in compounds else m[0], ref.text)
+    cited = {label for md in fast.values() for label in re.findall(r"\[\^([^\]]+)\](?!:)", md)}
     for n, md in fast.items():
         ref = refs[n]
-        md, actions = repair(ref, md, document, n)
+        md, actions = repair(ref, md, document, n, cited)
         fast[n], recovered = recover_dois(ref, md)
         chapter = re.fullmatch(r"(Chapter|Chương)\s*(\d{1,3})", ref.top, re.I)
         reports[n] = {"page": n, "printed_page": ref.printed_page, "kind": ref.kind,

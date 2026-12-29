@@ -218,7 +218,7 @@ def grid_repair(page, md):
     return md
 
 
-def repair(ref, md, document, n):
+def repair(ref, md, document, n, cited=()):
     actions = []
     for name, fn in [("split-initial", split_initials), ("list", list_repair)]:
         result = fn(ref.text, md)
@@ -232,7 +232,7 @@ def repair(ref, md, document, n):
             actions.append("grid")
             md = result
     with closing(document[n-1]) as page:
-        md, more = recover(page, ref.text, md)
+        md, more = recover(page, ref.text, md, cited)
         md, regions = recover_regions(page, ref.text, md)
     return md, actions + more + regions
 

@@ -19,6 +19,7 @@ import org.opendataloader.pdf.utils.BulletedParagraphUtils;
 import org.verapdf.as.ASAtom;
 import org.verapdf.wcag.algorithms.entities.INode;
 import org.verapdf.wcag.algorithms.entities.IObject;
+import org.verapdf.wcag.algorithms.entities.SemanticHeading;
 import org.verapdf.wcag.algorithms.entities.SemanticTextNode;
 import org.verapdf.wcag.algorithms.entities.content.*;
 import org.verapdf.wcag.algorithms.entities.enums.SemanticType;
@@ -370,6 +371,9 @@ public class ListProcessor {
         }
     }
 
+    private static final Pattern NUMBERED_STEP = Pattern.compile("^\\s*\\p{Lu}\\p{L}+\\s?\\d{1,2}:");
+    private static final Pattern STEP = Pattern.compile("^\\s*\\p{Lu}\\p{L}+(?:\\s?\\d{1,2})?:\\s");
+
     private static boolean isListItemLine(ListItem listItem, TextLine currentLine, TextLine nextLine) {
         TextLine listLine = listItem.getLastLine();
         if (ChunksMergeUtils.mergeLeadingProbability(listLine, currentLine) < LIST_ITEM_PROBABILITY) {
@@ -404,7 +408,9 @@ public class ListProcessor {
         if (currentLine.isListLine()) {
             return false;
         }
-        return true;
+        // "Conclusion: ..." under "Premise 2: ..." is the next step, not more of this one.
+        return !(NUMBERED_STEP.matcher(listItem.getFirstLine().getValue()).find()
+                && STEP.matcher(currentLine.getValue()).find());
     }
 
     private static double getMaxXGap(double fontSize) {
@@ -467,7 +473,26 @@ public class ListProcessor {
     }
 
     private static boolean isCorrectList(TextListInterval interval) {//move inside arabic numeration detection
-        return !isDoubles(interval);
+        return !isDoubles(interval) && !isTitleSeries(interval);
+    }
+
+    /** A box or chapter title that ends in its number: "Smart Study 0.2", "CHAPTER 9". */
+    private static final Pattern NUMBERED_TITLE = Pattern.compile("\\p{Lu}\\p{L}+(?: \\p{L}+){0,3} \\d{1,3}(?:\\.\\d{1,3})?");
+
+    /**
+     * Whether the items are the numbered titles of boxes or chapters spread over the book,
+     * at most one to a page on average, rather than the items of a list. The text in
+     * between is the text of each box, not of a list item.
+     */
+    private static boolean isTitleSeries(TextListInterval interval) {
+        Set<Integer> pages = new HashSet<>();
+        for (ListItemTextInfo info : interval.getListItemsInfos()) {
+            if (info == null || !NUMBERED_TITLE.matcher(info.getListItemValue().getValue().trim()).matches()) {
+                return false;
+            }
+            pages.add(info.getPageNumber());
+        }
+        return pages.size() > 1 && 2 * pages.size() > interval.getNumberOfListItems();
     }
 
     private static boolean isDoubles(TextListInterval interval) {
@@ -575,6 +600,10 @@ public class ListProcessor {
     }
 
     private static boolean isMiddleContentPartOfList(PDFList previousList, SemanticTextNode middleContent, PDFList currentList) {
+        if (middleContent instanceof SemanticHeading) {
+            // The title of the next group of endnotes, above a list numbered on from the last one.
+            return false;
+        }
         if (middleContent.getLeftX() < currentList.getLeftX()) {
             return false;
         }

@@ -122,6 +122,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(layout.numbered_lines("Different", md), md)
         linked = "Question[^4-2]\n" + md
         self.assertEqual(layout.numbered_lines("2. Example answer", linked), linked)
+        self.assertEqual(layout.numbered_lines("2. Example answer", md, {"4-2"}), md)
 
     def test_interleaved_examples(self):
         a = "The examiner looks closely at the"

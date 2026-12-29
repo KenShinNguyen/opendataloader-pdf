@@ -26,6 +26,21 @@ def join_prose(text):
     return boundary.sub(join, text)
 
 
+NUMBER_WORDS = ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+                "sixteen seventeen eighteen nineteen twenty").split()
+
+
+def spelled_chapters(headings, level):
+    """Titles numbered in words, "ONE UNDERSTANDING ...", in order. "TEN TIPS ..." is not chapter ten."""
+    starts = {}
+    for i, depth, title in headings:
+        words = re.sub(r"^chapter\s+", "", title, flags=re.I).split()
+        if (depth == level and len(starts) < len(NUMBER_WORDS)
+                and len(words) > 1 and words[0].strip(".:").casefold() == NUMBER_WORDS[len(starts)]):
+            starts[i] = title
+    return starts
+
+
 def anchored_chapters(lines, headings, pages, reports):
     """Prefer consecutive PDF chapter labels over heading depth in complex layouts."""
     labels = {}
@@ -69,6 +84,11 @@ def write_reading_files(folder, md, stem, reports=()):
     # Part headings can sit above numbered chapters. Keep both in that case.
     numbered = {i: title for i, level, title in headings
                 if level == depth + 1 and re.match(r"(?:(?:chapter|chương)\s+)?\d+[.:]?\s+", title, re.I)}
+    if len(numbered) < 2:
+        # Every heading of that level from the first chapter on: a glossary follows the last one.
+        spelled = spelled_chapters(headings, depth + 1)
+        numbered = {i: title for i, level, title in headings
+                    if level == depth + 1 and i >= min(spelled)} if len(spelled) >= 2 else {}
     if len(numbered) >= 2 and any(re.match(r"(part|phần)\s+", title, re.I) for title in starts.values()):
         starts = dict(sorted({**starts, **numbered}.items()))
     starts = anchored_chapters(lines, headings, pages, reports) or starts
