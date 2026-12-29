@@ -94,7 +94,9 @@ public class BulletedParagraphUtils {
             return false;
         }
         char character = value.charAt(0);
-        if (POSSIBLE_LABELS.indexOf(character) != -1) {
+        // ".pdf" goes on with the web address of the line above
+        boolean isExtension = character == '.' && value.length() > 1 && Character.isLetter(value.charAt(1));
+        if (POSSIBLE_LABELS.indexOf(character) != -1 && !isExtension) {
             return true;
         }
         if (textLine.getConnectedLineArtLabel() != null) {

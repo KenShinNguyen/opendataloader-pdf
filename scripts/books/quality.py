@@ -80,6 +80,7 @@ class Reference:
     printed_page: int | None = None
     top: str = ""
     rows: tuple = ()
+    bullets: int = 0  # Bullets drawn as shapes.
 
 
 def strip_page_numbers(refs):
@@ -258,6 +259,26 @@ def lost_rows(rows, md):
     return lost
 
 
+def drawn_bullets(page, textpage):
+    """Count the dots drawn left of a line of text; no character stands for them."""
+    sizes = Counter()
+    seen = set()
+    for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_PATH]):
+        x, y, right, top = obj.get_bounds()
+        width, height = right - x, top - y
+        if not (1.5 <= width <= 8 and .8 <= width / max(height, .1) <= 1.25) or (round(x), round(y)) in seen:
+            continue
+        middle = (y + top) / 2
+        if not textpage.get_text_bounded(right, middle - 1, right + 5 * width, middle + 1).strip():
+            continue
+        # A dot inside a drawing or between words is not a bullet.
+        if textpage.get_text_bounded(max(0, x - 5 * width), middle - 1, x, middle + 1).strip():
+            continue
+        seen.add((round(x), round(y)))
+        sizes[round(width)] += 1
+    return sum(count for count in sizes.values() if count >= 3)
+
+
 def inspect_page(page):
     textpage = page.get_textpage()
     try:
@@ -266,6 +287,7 @@ def inspect_page(page):
         top = textpage.get_text_bounded(0, .93 * page.get_height(), page.get_width(), page.get_height())
         top = unicodedata.normalize("NFC", top.splitlines()[0].strip()) if top else ""
         rows = aligned_rows(cells(textpage)) if not page.get_rotation() else ()
+        bullets = drawn_bullets(page, textpage) if not page.get_rotation() else 0
     finally:
         textpage.close()
     area = max(1, page.get_width() * page.get_height())
@@ -280,7 +302,7 @@ def inspect_page(page):
         kind = "image" if image_area else "no-text"
     else:
         kind = "mixed" if image_area > area * .1 else "text"
-    return Reference(text, kind, bool(FORMULA.search(text)), top=top, rows=rows)
+    return Reference(text, kind, bool(FORMULA.search(text)), top=top, rows=rows, bullets=bullets)
 
 
 def broken_sentences(source, result):
@@ -351,6 +373,10 @@ def assess(ref, md):
     unaligned = lost_rows(ref.rows, md)
     if len(unaligned) >= 3 and len(unaligned) * 3 >= len(ref.rows):
         issues.append("check-table-rows")
+    # Every word can survive a list whose bullets are lost.
+    items = len(re.findall(r"(?m)^[> ]*(?:[-*+]|\d+[.)]) |<li>|[•●▪]", md))
+    if items < .8 * ref.bullets:
+        issues.append("check-bullets")
     # Compare relative order of unique words, ignoring repeated labels and
     # footer numbers. Large jumps can reveal column interleaving.
     source_counts, result_counts = Counter(source), Counter(result)
@@ -393,7 +419,8 @@ def assess(ref, md):
             "word_overlap": round(coverage, 4) if coverage is not None else None,
             "missing_negations": list(lost.elements()),
             "missing_passage": " ".join(longest[:30]) if len(longest) >= 6 else "",
-            "missing_numbers": list(missing.elements())[:20], "table": table}
+            "missing_numbers": list(missing.elements())[:20], "table": table,
+            "drawn_bullets": ref.bullets}
 
 
 def prefer_retry(original, candidate, old_md, new_md):

@@ -787,3 +787,68 @@ def numbered_lines(source, md, cited=()):
         return match[0]
 
     return re.sub(r"(?m)^\[\^((?:\d+-)?(\d+))\]: (.{5,}|\d+\.)$", fix, md)
+
+
+def box_key(text):
+    """The letters and digits of a text in any order: a box can hold a list or several lines."""
+    return Counter(c for c in unicodedata.normalize("NFKC", plain(text)).casefold() if c.isalnum())
+
+
+def tinted_boxes(page, textpage):
+    """The text in each rectangle with a light background, top to bottom."""
+    width, height = page.get_size()
+    found = {}
+    for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_PATH]):
+        x, y, right, top = obj.get_bounds()
+        y, top = max(0, y), min(height, top)
+        if right - x < .25 * width or not 12 < top - y < .75 * height:
+            continue
+        mode, stroke = ctypes.c_int(), ctypes.c_int()
+        colour = [ctypes.c_uint() for _ in range(4)]
+        if (not pdfium.raw.FPDFPath_GetDrawMode(obj, mode, stroke) or not mode.value
+                or not pdfium.raw.FPDFPageObj_GetFillColor(obj, *colour)):
+            continue
+        red, green, blue, alpha = (c.value for c in colour)
+        light = .3 * red + .59 * green + .11 * blue
+        # White is the page itself, and a dark panel holds a title rather than an example.
+        if alpha < 20 or light < 150 or min(red, green, blue) > 248:
+            continue
+        key = tuple(round(v) for v in (x, y, right, top))
+        found[key] = textpage.get_text_bounded(x, y, right, top)
+        if len(found) > 40:
+            return []
+    return [text for key, text in sorted(found.items(), key=lambda item: -item[0][3])]
+
+
+def quote_boxes(boxes, md):
+    """Quote the paragraphs that fill a tinted box, so that an example stands apart from the text."""
+    wanted = [key for key in map(box_key, boxes) if sum(key.values()) >= 8]
+    chunks = list(re.finditer(r"\S.*?(?=\s*(?:\n{2,}|\Z))", md, re.DOTALL))
+    keys = [box_key(c[0]) for c in chunks]
+    ranges = []
+    for want in {tuple(sorted(key.items())) for key in wanted}:
+        want = Counter(dict(want))
+        found = []
+        for i, key in enumerate(keys):
+            total = Counter()
+            for j in range(i, len(keys)):
+                if not key:
+                    break
+                total.update(keys[j])
+                if not total <= want:
+                    break
+                if total == want:
+                    found.append((i, j))
+                    break
+        if len(found) == wanted.count(want):
+            ranges += found
+    end = len(chunks)
+    for i, j in sorted(ranges, reverse=True):
+        start, stop = chunks[i].start(), chunks[j].end()
+        old = md[start:stop]
+        if j >= end or re.search(r"(?m)^(?:#|>|\||\[\^|<)|!\[|```", old):
+            continue
+        # Keep the indent of a box inside a list item.
+        md = md[:start] + "\n".join(("> " + line).rstrip() for line in old.split("\n")) + md[stop:]
+        end = i
+    return md

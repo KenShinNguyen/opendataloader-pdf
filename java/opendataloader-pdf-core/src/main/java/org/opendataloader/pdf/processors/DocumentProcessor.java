@@ -455,6 +455,7 @@ public class DocumentProcessor {
                 // new TableOfContentsProcessor().processTableOfContents(contents);
                 contents.replaceAll(pageContents -> pageContents == null ? null : PlainListProcessor.process(pageContents));
                 TitledListingProcessor.process(contents);
+                DrawnBulletProcessor.process(contents);
                 ListProcessor.processLists(contents, false);
             }
 
@@ -487,6 +488,7 @@ public class DocumentProcessor {
             ).get();
 
             if (structured) {
+                HeadingStructureProcessor.promoteLabelSeries(contents);
                 HeadingStructureProcessor.mergeChapterNumbersAndRepairSpacing(contents);
                 PageFurnitureProcessor.processPageFurniture(contents);
             }

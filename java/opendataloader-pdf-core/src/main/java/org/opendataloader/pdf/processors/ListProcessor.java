@@ -517,7 +517,7 @@ public class ListProcessor {
             Matcher word = WORD_LABEL.matcher(value);
             boolean isWord = NumberingStyleNames.ENGLISH_LETTERS.equals(interval.getNumberingStyle())
                 && word.matches() && GeneratorUtils.isEnglishWord(word.group(1).toLowerCase(Locale.ROOT));
-            if (NUMBERED_SUBJECT.matcher(value).matches()) {
+            if (NUMBERED_SUBJECT.matcher(value).matches() || isBoldNumberedTerm(info.getListItemValue(), value)) {
                 numbered++;
             } else if (isWord) {
                 words.add(word.group(1).toLowerCase(Locale.ROOT));
@@ -527,6 +527,11 @@ public class ListProcessor {
         }
         // "Company A", "Company B" repeat the word and count with the letter after it.
         return numbered > 0 || words.size() == interval.getNumberOfListItems();
+    }
+
+    /** "<b>Premise 1:</b> all fish ...": its own bold label, which a bullet would only double. */
+    private static boolean isBoldNumberedTerm(TextLine line, String value) {
+        return NUMBERED_STEP.matcher(value).find() && ParagraphProcessor.startsBold(line);
     }
 
     private static boolean isDoubles(TextListInterval interval) {

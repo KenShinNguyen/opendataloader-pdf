@@ -18,10 +18,14 @@ package org.opendataloader.pdf.processors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.opendataloader.pdf.containers.StaticLayoutContainers;
+import org.opendataloader.pdf.utils.GeneratorUtils;
+import org.opendataloader.pdf.utils.OutputType;
 import org.opendataloader.pdf.utils.TextNodeStatistics;
 import org.verapdf.wcag.algorithms.entities.IObject;
+import org.verapdf.wcag.algorithms.entities.SemanticHeading;
 import org.verapdf.wcag.algorithms.entities.SemanticParagraph;
 import org.verapdf.wcag.algorithms.entities.SemanticTextNode;
+import org.verapdf.wcag.algorithms.entities.content.LineArtChunk;
 import org.verapdf.wcag.algorithms.entities.content.TextChunk;
 import org.verapdf.wcag.algorithms.entities.content.TextLine;
 import org.verapdf.wcag.algorithms.entities.geometry.BoundingBox;
@@ -233,5 +237,128 @@ class ListingAndProseTest {
         page = new ArrayList<>(List.of(line(10, 200, 700, "p, q"), line(10, 200, 680, "Text")));
         TextLineProcessor.removeClippedDescenders(page);
         assertThat(page).hasSize(2);
+    }
+
+    private static LineArtChunk shape(double left, double bottom, double right, double top) {
+        return new LineArtChunk(new BoundingBox(0, left, bottom, right, top));
+    }
+
+    /** A page of one-line items 20 apart, each with a dot left of it. */
+    private static List<IObject> bulleted(String... items) {
+        List<IObject> page = new ArrayList<>();
+        double y = 700;
+        for (String item : items) {
+            page.add(shape(40, y + 3, 44, y + 7));
+            page.add(line(50, 250, y, item));
+            y -= 20;
+        }
+        return page;
+    }
+
+    private static PDFList drawnList(List<IObject> page) {
+        return page.stream().filter(PDFList.class::isInstance).map(PDFList.class::cast).findFirst().orElse(null);
+    }
+
+    @Test
+    void drawnBulletsMakeAList() {
+        List<IObject> page = bulleted("prepare the soil", "sow the seeds in", "water them");
+        page.add(4, line(50, 120, 670, "straight rows"));
+        page.add(shape(60, 643, 64, 647));
+        page.add(line(70, 250, 640, "twice a day"));
+        page.add(line(30, 400, 610, "Then wait for the first leaves to show."));
+        List<List<IObject>> pages = new ArrayList<>(List.of(page));
+        DrawnBulletProcessor.process(pages);
+        assertThat(pages.get(0)).hasSize(2);
+        assertThat(items(drawnList(pages.get(0)), "")).containsExactly("prepare the soil", "sow the seeds in straight rows",
+            "water them", "-twice a day");
+    }
+
+    @Test
+    void aFewShapesBesideTextAreNotBullets() {
+        List<List<IObject>> pages = new ArrayList<>(List.of(bulleted("One line", "Another line")));
+        DrawnBulletProcessor.process(pages);
+        assertThat(pages.get(0)).hasSize(4);
+        // ticks as high as the text, and rules
+        List<IObject> page = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            page.add(shape(38, 700 - 20 * i, 48, 710 - 20 * i));
+            page.add(shape(20, 704 - 20 * i, 48, 705 - 20 * i));
+            page.add(line(50, 250, 700 - 20 * i, "Line " + i));
+        }
+        pages = new ArrayList<>(List.of(page));
+        DrawnBulletProcessor.process(pages);
+        assertThat(pages.get(0)).hasSize(12);
+    }
+
+    @Test
+    void theFirstItemOfAPageCanLoseItsBullet() {
+        List<IObject> first = bulleted("Dig.", "Sow.", "Water.");
+        List<IObject> second = bulleted("Weed.", "Harvest.");
+        second.remove(0);
+        List<IObject> third = new ArrayList<>(List.of(line(50, 250, 700, "Rest."), line(30, 400, 660, "That is all.")));
+        List<List<IObject>> pages = new ArrayList<>(List.of(first, second, third));
+        DrawnBulletProcessor.process(pages);
+        assertThat(items(drawnList(pages.get(1)), "")).containsExactly("Weed.", "Harvest.");
+        assertThat(items(drawnList(pages.get(2)), "")).containsExactly("Rest.");
+        assertThat(pages.get(2)).hasSize(2);
+    }
+
+    @Test
+    void theEndOfAnItemOnTheNextPageIsNotAnItem() {
+        List<IObject> first = bulleted("Dig.", "Sow.", "Water the bed in the morning or");
+        List<IObject> second = bulleted("in the evening.", "Harvest.");
+        second.remove(0);
+        List<List<IObject>> pages = new ArrayList<>(List.of(first, second));
+        DrawnBulletProcessor.process(pages);
+        assertThat(items(drawnList(pages.get(1)), "")).containsExactly("Harvest.");
+    }
+
+    @Test
+    void aBulletJoinedToAnUnderlineStillCounts() {
+        List<IObject> page = bulleted("Dig.", "Sow.", "Water.");
+        page.add(shape(40, 641, 80, 647));
+        page.add(line(50, 250, 640, "Compost: food for plants."));
+        List<List<IObject>> pages = new ArrayList<>(List.of(page));
+        DrawnBulletProcessor.process(pages);
+        assertThat(items(drawnList(pages.get(0)), "")).hasSize(4);
+    }
+
+    @Test
+    void boldNumberedTermsStayParagraphs() {
+        List<List<IObject>> pages = new ArrayList<>(List.of(new ArrayList<>(List.of(
+            mixed(10, 60, 400, 200, "Premise 1:", 700, " it has not rained.", 400),
+            mixed(10, 60, 400, 180, "Premise 2:", 700, " nobody watered the beds.", 400)))));
+        ListProcessor.processLists(pages, false);
+        assertThat(pages.get(0)).allSatisfy(object -> assertThat(object).isInstanceOf(TextLine.class));
+    }
+
+    @Test
+    void aBoldConclusionStartsAParagraph() {
+        assertThat(paragraphs(
+            mixed(10, 60, 400, 200, "Premise 2:", 700, " there is no rain left (not B)", 400),
+            mixed(10, 380, 400, 180, "Conclusion: the garden cannot grow this summer", 700, ".", 400))).hasSize(2);
+    }
+
+    @Test
+    void labelsOfOneSeriesAreAllHeadings() {
+        SemanticHeading heading = new SemanticHeading(paragraph(line(10, 90, 200, "Garden Tip 1.1")));
+        StaticLayoutContainers.getHeadings().add(heading);
+        List<IObject> page = new ArrayList<>(List.of(heading, paragraph(line(10, 90, 150, "Garden Tip 1.2")),
+            paragraph(line(10, 90, 100, "Table 1.2")), paragraph(line(10, 400, 80, "Garden Tip 1.2 says to wait"))));
+        HeadingStructureProcessor.promoteLabelSeries(List.of(page));
+        assertThat(page.stream().map(SemanticHeading.class::isInstance)).containsExactly(true, true, false, false);
+        assertThat(StaticLayoutContainers.getHeadings()).hasSize(2);
+    }
+
+    @Test
+    void aWebAddressCutByALineBreakIsJoined() {
+        assertThat(joined("online at www.example.org/papers/theory.p", "df; and in print")).endsWith("theory.pdf; and in print");
+        assertThat(joined("see http://example.org/a_1974", ".pdf; and")).contains("a_1974.pdf;");
+        assertThat(joined("see http://example.org/garden", "for more")).contains("garden for more");
+        assertThat(joined("see http://example.org/garden", "today.")).contains("garden today.");
+    }
+
+    private static String joined(String line, String next) {
+        return GeneratorUtils.getTextFromLines(List.of(line(10, 400, 200, line), line(10, 400, 190, next)), OutputType.TXT);
     }
 }
