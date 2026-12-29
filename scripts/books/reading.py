@@ -12,16 +12,20 @@ NOTE = re.compile(r"^\[\^([^\]]+)\]:.*(?:\n(?:    |\t).*)*", re.M)
 def join_prose(text):
     """Join across a page only in reading copies. Retain ambiguous hyphens."""
     words = set(re.findall(r"[^\W\d_]+", text.casefold()))
-    boundary = re.compile(r"([^\W\d_]+)([-\u00ad]?)\n\n<!-- PDF page \d+ -->\n\n([^\W\d_]+)")
+    boundary = re.compile(r"([^\W\d_]+)([-\u00ad]?|,)\n\n<!-- PDF page \d+ -->\n\n(> )?([^\W\d_]+)")
 
     def join(m):
         line = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
         line = re.sub(r"^\*\*\d+\*\* ", "", line)  # A numbered paragraph is prose.
-        if not m[3][0].islower() or line.startswith(("#", ">", "|", " ", "-", "[", "<", "*")):
+        # A term and its definition, a list item, a note and a quoted box can all run on over the page.
+        quoted = line.startswith("> ")
+        opening = re.sub(r"^(?:> )?\s*(?:- |\*\*[^*]+(?::\*\*|\*\*:) |\[\^[^\]]+\]: )?", "", line)
+        if (not m[4][0].islower() or bool(m[3]) != quoted
+                or opening.startswith(("#", ">", "|", " ", "-", "[", "<", "*"))):
             return m[0]
-        if m[2] == "-" and (m[1] + m[3]).casefold() not in words:
+        if m[2] == "-" and (m[1] + m[4]).casefold() not in words:
             return m[0]
-        return m[1] + ("" if m[2] else " ") + m[3]
+        return m[1] + {"": " ", ",": ", "}.get(m[2], "") + m[4]
 
     return boundary.sub(join, text)
 

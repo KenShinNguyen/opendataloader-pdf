@@ -1,5 +1,5 @@
 """Bold, italic and subscript text, kept aside while the page repairs compare plain text."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 import re
 
@@ -88,7 +88,8 @@ def pattern(text):
     return r"\s*".join(re.escape(part) for part in re.findall(r"\s+|\S+", text) if part.strip())
 
 
-def locate(md, before, run, after):
+def locate(md, before, run, after, index=0, count=1):
+    """The place of a run, or of the index-th of count runs with the same words around them."""
     for left, right in ((before, after), (before, ""), ("", after)):
         if not (left + right).strip() and len(run) < 4:
             continue
@@ -96,8 +97,11 @@ def locate(md, before, run, after):
         opening = gaps[0] if left else ""
         closing = r"\s*" if right[:1].isspace() else ""
         found = list(re.finditer(f"{pattern(left)}{opening}({pattern(run)}){closing}{pattern(right)}", md))
-        if len(found) == 1:
+        if len(found) == 1 and count == 1:
             return found[0].span(1)
+        if count > 1:
+            # Steps repeated on a page, "Premise 1: ...": in their order, or not at all.
+            return found[index].span(1) if len(found) == count else None
     return None
 
 
@@ -137,11 +141,14 @@ def restore(md, runs, issues=None):
         # text must not acquire the disappeared table's style.
         warn()
     table_spans = [(a, b) for a, b, _ in regions]
+    repeated = Counter(item for item in runs if not isinstance(item, TableMarks))
+    seen = Counter()
     for item in runs:
         if isinstance(item, TableMarks):
             continue
         before, run, after, mark = item
-        span = locate(md, before, run, after)
+        span = locate(md, before, run, after, seen[item], repeated[item])
+        seen[item] += 1
         if span is None or any(span[0] < b and a < span[1] for a, b in table_spans):
             continue
         if any(span[0] < b and a < span[1] for a, b, _ in places):

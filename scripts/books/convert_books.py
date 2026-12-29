@@ -33,7 +33,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 12
+VERSION = 13
 NATIVE = "OPENDATALOADER_PDF_NATIVE"
 
 
@@ -403,7 +403,7 @@ def book(source, output, logs, mode, engine, force=False, *,
                 for item in reports:
                     visual = {"check-formula", "check-table-order", "check-table-rows", "check-phrases",
                               "check-reading-order", "check-layout", "check-sentence", "check-paragraph-labels", "check-figures"}
-                    if not visual.intersection(item["issues"]) and not set(item["repairs"]) - {"continuation", "paragraph-labels", "spacing", "split-words"}:
+                    if not visual.intersection(item["issues"]) and not set(item["repairs"]) - {"continuation", "paragraph-labels", "quoted-boxes", "spacing", "split-words"}:
                         continue
                     n = item["page"]
                     path = f"media/page-{n}.png"

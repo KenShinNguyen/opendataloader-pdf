@@ -19,6 +19,8 @@ import org.opendataloader.pdf.containers.StaticLayoutContainers;
 import org.opendataloader.pdf.utils.GeneratorUtils;
 import org.verapdf.wcag.algorithms.entities.IObject;
 import org.verapdf.wcag.algorithms.entities.SemanticHeading;
+import org.verapdf.wcag.algorithms.entities.SemanticParagraph;
+import org.verapdf.wcag.algorithms.entities.SemanticTextNode;
 import org.verapdf.wcag.algorithms.entities.content.TextChunk;
 import org.verapdf.wcag.algorithms.entities.content.TextColumn;
 import org.verapdf.wcag.algorithms.entities.content.TextLine;
@@ -53,6 +55,53 @@ public final class HeadingStructureProcessor {
     private static final int MAX_HEADING_LEVEL = 6;
 
     private HeadingStructureProcessor() {
+    }
+
+    /** The label above a numbered box, "Garden Tip 4.2". */
+    private static final Pattern BOX_LABEL = Pattern.compile("(\\p{Lu}\\p{L}+(?: \\p{L}+){0,3}) \\d{1,2}[.-]\\d{1,2}");
+
+    /**
+     * Gives every label of a numbered series the same role. The label of a box above a title
+     * looks like the first line of a passage, while the same label on its own was a heading.
+     */
+    static void promoteLabelSeries(List<List<IObject>> contents) {
+        Map<String, SemanticTextNode> series = new HashMap<>();
+        forEachLabel(contents, (page, index, node, label) -> {
+            if (node instanceof SemanticHeading) {
+                series.merge(label, node, (a, b) -> a.getFontSize() <= b.getFontSize() ? a : b);
+            }
+        });
+        if (series.isEmpty()) {
+            return;
+        }
+        forEachLabel(contents, (page, index, node, label) -> {
+            SemanticTextNode heading = series.get(label);
+            if (heading != null && node.getClass() == SemanticParagraph.class
+                    && node.getFontSize() >= heading.getFontSize() - 0.1
+                    && Math.abs(node.getFontWeight() - heading.getFontWeight()) < 1) {
+                SemanticHeading promoted = new SemanticHeading(node);
+                page.set(index, promoted);
+                StaticLayoutContainers.getHeadings().add(promoted);
+            }
+        });
+    }
+
+    private interface LabelVisitor {
+        void visit(List<IObject> page, int index, SemanticTextNode node, String label);
+    }
+
+    private static void forEachLabel(List<List<IObject>> contents, LabelVisitor visitor) {
+        for (List<IObject> page : contents) {
+            for (int i = 0; page != null && i < page.size(); i++) {
+                if (page.get(i) instanceof SemanticTextNode) {
+                    SemanticTextNode node = (SemanticTextNode) page.get(i);
+                    Matcher label = BOX_LABEL.matcher(node.getValue() == null ? "" : node.getValue().trim());
+                    if (node.getLinesNumber() == 1 && label.matches()) {
+                        visitor.visit(page, i, node, label.group(1));
+                    }
+                }
+            }
+        }
     }
 
     /**

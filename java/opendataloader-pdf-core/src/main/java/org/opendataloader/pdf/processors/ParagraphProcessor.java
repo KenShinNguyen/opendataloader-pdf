@@ -29,6 +29,7 @@ import org.verapdf.wcag.algorithms.semanticalgorithms.utils.NodeUtils;
 import org.verapdf.wcag.algorithms.semanticalgorithms.utils.TextChunkUtils;
 
 import java.util.*;
+import java.util.regex.Pattern;
 
 public class ParagraphProcessor {
 
@@ -78,6 +79,8 @@ public class ParagraphProcessor {
     private static final double WIDE_GAP_RATIO = 1.7;
     private static final double SAME_PITCH_TOLERANCE = 0.1;
     private static final double BOLD_WEIGHT = 600;
+    private static final double MOSTLY_BOLD = 0.9;
+    private static final Pattern LABEL = Pattern.compile("^\\p{Lu}\\p{L}+(?: \\d{1,2})?:\\s");
     private static final String SENTENCE_END = ".?!:;\u2026";
     private static final String CLOSING_MARKS = "\u201d\u2019\"')]";
 
@@ -151,11 +154,15 @@ public class ParagraphProcessor {
         }
         double share = boldShare(line);
         double nextShare = boldShare(next);
+        if (share < 1 && nextShare >= MOSTLY_BOLD && LABEL.matcher(nextText).find()) {
+            // "Conclusion: ...", whatever the line above ends with and even if its full stop is plain
+            return true;
+        }
         return nextShare == 1 && share < 1 && endsSentence(line.getValue().trim())
             || share < 1 && nextShare < 1 && startsBold(line) && startsBold(next);
     }
 
-    private static boolean startsBold(TextLine line) {
+    static boolean startsBold(TextLine line) {
         for (TextChunk chunk : line.getTextChunks()) {
             if (!chunk.isWhiteSpaceChunk()) {
                 return chunk.getFontWeight() >= BOLD_WEIGHT;
@@ -182,7 +189,7 @@ public class ParagraphProcessor {
      * "Theory: a general explanation of ...". Under a blank space it starts a paragraph,
      * whatever the line above looks like.
      */
-    private static boolean startsWithBoldLabel(TextLine line) {
+    static boolean startsWithBoldLabel(TextLine line) {
         StringBuilder label = new StringBuilder();
         double weight = 0;
         for (TextChunk chunk : line.getTextChunks()) {
@@ -203,7 +210,7 @@ public class ParagraphProcessor {
         return false;
     }
 
-    private static boolean endsSentence(String text) {
+    static boolean endsSentence(String text) {
         int end = text.length() - 1;
         while (end > 0 && CLOSING_MARKS.indexOf(text.charAt(end)) >= 0) {
             end--;

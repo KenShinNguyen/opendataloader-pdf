@@ -7,7 +7,7 @@ import unicodedata
 
 import pypdfium2 as pdfium
 
-from layout import recover
+from layout import quote_boxes, recover, tinted_boxes
 from regions import recover_regions
 from quality import IMAGE, numbers, plain, tokens
 
@@ -234,6 +234,12 @@ def repair(ref, md, document, n, cited=()):
     with closing(document[n-1]) as page:
         md, more = recover(page, ref.text, md, cited)
         md, regions = recover_regions(page, ref.text, md)
+        if not page.get_rotation():
+            with closing(page.get_textpage()) as textpage:
+                quoted = quote_boxes(tinted_boxes(page, textpage), md)
+            if quoted != md:
+                regions = [*regions, "quoted-boxes"]
+                md = quoted
     return md, actions + more + regions
 
 

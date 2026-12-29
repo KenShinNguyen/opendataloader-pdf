@@ -22,6 +22,8 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Assembles the text of a semantic node once, in a single canonical join, so JSON,
@@ -487,6 +489,9 @@ public class GeneratorUtils {
         if ((last == APOSTROPHE || last == RIGHT_SINGLE_QUOTATION_MARK) && continuesAsContraction(next)) {
             return;
         }
+        if (splitsWebAddress(stringBuilder, next)) {
+            return;
+        }
         if (startsWithEmDash(next) || Character.isWhitespace(last)
                 || (next.length() > 0 && Character.isWhitespace(next.charAt(0)))) {
             return;
@@ -526,6 +531,25 @@ public class GeneratorUtils {
     /** Whether the entire word starting {@code next} is one of {@link #SUSPENDED_HYPHEN_COORDINATORS}. */
     private static boolean isSuspendedHyphenCoordinator(CharSequence next) {
         return SUSPENDED_HYPHEN_COORDINATORS.contains(leadingLetters(next));
+    }
+
+    private static final Pattern OPEN_WEB_ADDRESS = Pattern.compile("(?:https?://|www\\.)\\S*[\\p{L}\\d]$");
+    private static final Pattern REST_OF_WEB_ADDRESS = Pattern.compile("^(?:[./?&=_%#]\\p{Alnum}|(\\p{Ll}+)(?=[.;,)]|$))");
+
+    /**
+     * Whether a line break cuts a web address: "http://.../garden-ma" / "nual." The next
+     * line goes on with a sign of an address or with letters that are not a word.
+     */
+    private static boolean splitsWebAddress(StringBuilder stringBuilder, CharSequence next) {
+        int start = stringBuilder.length();
+        while (start > 0 && !Character.isWhitespace(stringBuilder.charAt(start - 1))) {
+            start--;
+        }
+        if (!OPEN_WEB_ADDRESS.matcher(stringBuilder.substring(start)).find()) {
+            return false;
+        }
+        Matcher rest = REST_OF_WEB_ADDRESS.matcher(next);
+        return rest.find() && (rest.group(1) == null || !isEnglishWord(rest.group(1)));
     }
 
     private static boolean startsWithEmDash(CharSequence next) {
