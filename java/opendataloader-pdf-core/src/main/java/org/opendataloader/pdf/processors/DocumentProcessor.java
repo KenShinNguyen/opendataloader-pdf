@@ -514,7 +514,7 @@ public class DocumentProcessor {
                 // Cross-page post-processing (must be sequential)
                 ListProcessor.checkNeighborLists(contents);
                 TableBorderProcessor.checkNeighborTables(contents);
-                HeadingProcessor.detectHeadingsLevels();
+                HeadingProcessor.detectHeadingsLevels(contents);
                 HeadingStructureProcessor.relevelHeadings(contents);
                 LevelProcessor.detectLevels(contents);
             }

@@ -153,6 +153,7 @@ public class MarkdownGenerator implements Closeable {
                 }
             }
             bodyFontSize = computeBodyFontSize(flat);
+            java.util.Map<IObject, List<MarkdownEndnotes.Segment>> endnotes = MarkdownEndnotes.find(flat, joinAcrossBreaks);
             Set<IObject> consumed = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             int flatIndex = 0;
             if (!(this instanceof MarkdownHTMLGenerator)) {
@@ -166,6 +167,11 @@ public class MarkdownGenerator implements Closeable {
                     boolean inFlat = isSupportedContent(content) || content instanceof SemanticHeaderOrFooter;
                     int index = inFlat ? flatIndex++ : -1;
                     if (!isSupportedContent(content) || consumed.contains(content) || layout.skip(content)) {
+                        continue;
+                    }
+                    if (endnotes.containsKey(content)) {
+                        listLabel = null;
+                        writeEndnotes(endnotes.get(content));
                         continue;
                     }
                     if (!(content instanceof SemanticHeading || content instanceof PDFList)) {
@@ -256,7 +262,7 @@ public class MarkdownGenerator implements Closeable {
                 .replace(String.valueOf(FOOTNOTE_MARKER_END), "");
     }
 
-    private static String footnoteLabel(int section, int number) {
+    static String footnoteLabel(int section, int number) {
         return section == 1 ? String.valueOf(number) : section + "-" + number;
     }
 
@@ -322,6 +328,22 @@ public class MarkdownGenerator implements Closeable {
         markdownWriter.write(styledText(body, lines, 0, false));
         writeLineBreak();
         return true;
+    }
+
+    /** The number a note opens with, plain or raised (and so read as a reference). */
+    private static final Pattern ENDNOTE_NUMBER = Pattern.compile("^(?:\\[\\^[\\d-]+]|\\d{1,3}[.)]?)\\s*");
+
+    private void writeEndnotes(List<MarkdownEndnotes.Segment> segments) throws IOException {
+        for (MarkdownEndnotes.Segment segment : segments) {
+            String text = GeneratorUtils.getTextFromLines(segment.lines, OutputType.MD)
+                    .replace(MarkdownSyntax.LINE_BREAK, MarkdownSyntax.SPACE).strip();
+            if (segment.getLabel() != null) {
+                text = ENDNOTE_NUMBER.matcher(text).replaceFirst("");
+                markdownWriter.write("[^" + segment.getLabel() + "]: ");
+            }
+            markdownWriter.write(styledText(text, segment.lines, 0, false));
+            writeContentsSeparator();
+        }
     }
 
     /** Elements that may sit between the two halves of a paragraph cut by a page or figure. */

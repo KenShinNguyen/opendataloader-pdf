@@ -97,6 +97,7 @@ public class HeadingProcessor {
         }
         if (!isTableCell && textNodeStatistics.getFontSizeSampleCount() < MIN_RELIABLE_FONT_SIZE_SAMPLES) {
             addTableText(contents, textNodeStatistics);
+            addListText(contents, textNodeStatistics);
         }
 
         int textNodesCount = textNodes.size();
@@ -131,7 +132,9 @@ public class HeadingProcessor {
                 && !isBodyText(textNode, textNodeStatistics) && !isSmallPrint(textNode, textNodeStatistics)
                 && !isLongPlainText(textNode, textNodeStatistics) && !isDropCap(textNode, nextNode)
                 && (hasLetters(textNode) || isDisplayNumber(textNode, textNodeStatistics))
-                && !isTableRow(textNode)) {
+                && !isTableRow(textNode) && !isFormField(textNode)
+                && !(nextNode == null && isRunInTerm(textNode, textNodeStatistics))
+                && !isLabelledLine(textNode, textNodes, textNodeStatistics)) {
                 textNode.setSemanticType(SemanticType.HEADING);
             }
             if (textNode.getSemanticType() == SemanticType.HEADING && textNode.getInitialSemanticType() == SemanticType.LIST) {
@@ -352,6 +355,49 @@ public class HeadingProcessor {
 
     private static final int LONG_TEXT_MIN_LINES = 3;
 
+    /** A line to fill in ("Total score:_______ /50"). */
+    static boolean isFormField(SemanticTextNode textNode) {
+        String value = textNode.getValue();
+        return value != null && value.contains("___");
+    }
+
+    /**
+     * Whether the last text of a page is a term up to its colon ("Heuristic:"), no larger
+     * than the body: the definition runs on overleaf. A heading is not left at the foot of
+     * a page without the text it introduces.
+     */
+    private static boolean isRunInTerm(SemanticTextNode textNode, TextNodeStatistics statistics) {
+        return textNode.getValue() != null && textNode.getValue().trim().endsWith(":")
+            && textNode.getFontSize() <= statistics.getDominantFontSize() + FONT_SIZE_TOLERANCE;
+    }
+
+    /** "Conclusion: Therefore, B.", "Conclusion 2: We need to set off now. [WRONG!]". */
+    private static final java.util.regex.Pattern LABELLED_SENTENCE = java.util.regex.Pattern.compile(
+        "\\s*\\p{Lu}\\p{L}+(?:\\s?\\d{1,2})?:\\s.*\\p{L}.*[.?!][\u201d\u2019\"')]*(?:\\s*\\[[^\\]]*])?\\s*",
+        java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern NUMBERED_LABEL = java.util.regex.Pattern.compile(
+        "\\s*(\\p{Lu}\\p{L}+)\\s?\\d{1,2}:\\s.*", java.util.regex.Pattern.DOTALL);
+
+    /**
+     * Whether a bold line no larger than the body is one of the labelled steps of an
+     * argument or a procedure: a label, a colon and a whole sentence ("Conclusion: ..."),
+     * on a page where other labels of the kind ("Premise 1: ...") are set as plain text.
+     */
+    static boolean isLabelledLine(SemanticTextNode textNode, List<SemanticTextNode> textNodes,
+                                  TextNodeStatistics statistics) {
+        String value = textNode.getValue();
+        if (value == null || textNode.getFontSize() > statistics.getDominantFontSize() + FONT_SIZE_TOLERANCE
+            || !LABELLED_SENTENCE.matcher(value).matches()) {
+            return false;
+        }
+        for (SemanticTextNode other : textNodes) {
+            if (other != textNode && other.getValue() != null && NUMBERED_LABEL.matcher(other.getValue()).matches()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean isBolderThanBody(SemanticTextNode textNode, TextNodeStatistics statistics) {
         double dominantFontWeight = statistics.getDominantFontWeight();
         return dominantFontWeight > 0.0
@@ -487,6 +533,23 @@ public class HeadingProcessor {
         }
     }
 
+    /**
+     * Adds the list items after the first to the statistics, for the same reason: on a page
+     * of endnotes, a title and one long list, the items are the body text.
+     */
+    private static void addListText(List<IObject> contents, TextNodeStatistics textNodeStatistics) {
+        for (IObject content : contents) {
+            if (content instanceof PDFList && !PlainListProcessor.isContentsList((PDFList) content)) {
+                List<ListItem> items = ((PDFList) content).getListItems();
+                for (ListItem item : items.subList(Math.min(1, items.size()), items.size())) {
+                    if (item.getLinesNumber() > 0) {
+                        textNodeStatistics.addTextNode(convertListItemToSemanticTextNode(item));
+                    }
+                }
+            }
+        }
+    }
+
     private static void processContent(List<SemanticTextNode> textNodes, IObject content, TextNodeStatistics textNodeStatistics,
                                        Map<SemanticTextNode, PDFList> possibleHeadingsInList) {
         if (content instanceof SemanticTextNode) {
@@ -558,9 +621,19 @@ public class HeadingProcessor {
      * Groups headings by text style and assigns levels from 1 upwards.
      */
     public static void detectHeadingsLevels() {
+        detectHeadingsLevels(List.of());
+    }
+
+    /**
+     * Same, with the pages at hand: pages printed at another scale are compared at the
+     * scale of the rest of the book, and styles that differ only in colour are told apart
+     * where their use on the page shows which one ranks higher. See {@link HeadingStyles}.
+     */
+    public static void detectHeadingsLevels(List<List<IObject>> contents) {
         SortedMap<TextStyle, Set<SemanticHeading>> map = new TreeMap<>();
         List<SemanticHeading> headings = StaticLayoutContainers.getHeadings();
         List<SemanticHeading> colorlessHeadings = new ArrayList<>();
+        Map<Integer, Double> pageScales = HeadingStyles.pageScales(contents, headings);
         for (SemanticHeading heading : headings) {
             if (TextNodeUtils.getTextColorOrNull(heading) == null) {
                 colorlessHeadings.add(heading);
@@ -569,9 +642,11 @@ public class HeadingProcessor {
             TextStyle textStyle = TextStyle.getTextStyle(heading);
             // TextStyle compares max sizes exactly. PDF transforms can
             // produce 11.9995 and 12.0002 for the same nominal 12 pt font.
-            textStyle.setMaxFontSize(Math.round(textStyle.getMaxFontSize() * 10) / 10.0);
-            map.computeIfAbsent(textStyle, k -> new HashSet<>()).add(heading);
+            double scale = pageScales.getOrDefault(heading.getPageNumber(), 1.0);
+            textStyle.setMaxFontSize(Math.round(textStyle.getMaxFontSize() / scale * 10) / 10.0);
+            map.computeIfAbsent(textStyle, k -> new LinkedHashSet<>()).add(heading);
         }
+        Set<IObject> pageOpeners = HeadingStyles.pageOpeners(contents);
         int level = 1;
         TextStyle previousTextStyle = null;
         for (Map.Entry<TextStyle, Set<SemanticHeading>> entry : map.entrySet()) {
@@ -579,8 +654,14 @@ public class HeadingProcessor {
                 level++;
             }
             previousTextStyle = entry.getKey();
-            for (SemanticHeading heading : entry.getValue()) {
-                heading.setHeadingLevel(level);
+            List<Set<SemanticHeading>> ranks = HeadingStyles.rankByColour(entry.getValue(), pageOpeners);
+            for (int rank = 0; rank < ranks.size(); rank++) {
+                if (rank > 0) {
+                    level++;
+                }
+                for (SemanticHeading heading : ranks.get(rank)) {
+                    heading.setHeadingLevel(level);
+                }
             }
         }
         // Headings without color info get level based on font size relative to existing levels

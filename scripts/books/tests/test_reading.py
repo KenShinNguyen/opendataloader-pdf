@@ -68,6 +68,16 @@ class ReadingTests(unittest.TestCase):
                                                 pages=[], document_checks={}))
             self.assertNotIn("<script>", (folder / "quality-report.html").read_text(encoding="utf-8"))
 
+    def test_chapters_numbered_in_words(self):
+        text = "\n\n".join(["<!-- PDF page 1 -->", "# Book", "## Introduction", "### TEN TIPS", "Text",
+                            "## PART I BASICS", "### ONE REASONS", "#### FIVE THINGS", "Text",
+                            "### TWO ARGUMENTS", "Text", "## PART II MORE", "### THREE LOGIC", "### GLOSSARY"])
+        with tempfile.TemporaryDirectory() as tmp:
+            parts = write_reading_files(Path(tmp), text, "Book")
+        self.assertEqual([p["title"] for p in parts][-7:],
+                         ["Introduction", "PART I BASICS", "ONE REASONS", "TWO ARGUMENTS",
+                          "PART II MORE", "THREE LOGIC", "GLOSSARY"])
+
     def test_annotations_stay_out_of_checks_and_sentences(self):
         notes = "<!-- PDF annotations: page 1 -->\n\n**Links**\n\n- [A](<https://a.org>)"
         bodies, found = split_annotations({1: "Text 1\n\n" + notes, 2: "Text 2"})
