@@ -134,7 +134,9 @@ public class HeadingProcessor {
                 && (hasLetters(textNode) || isDisplayNumber(textNode, textNodeStatistics))
                 && !isTableRow(textNode) && !isFormField(textNode)
                 && !(nextNode == null && isRunInTerm(textNode, textNodeStatistics))
-                && !isLabelledLine(textNode, textNodes, textNodeStatistics)) {
+                && !isLabelledLine(textNode, textNodes, textNodeStatistics)
+                && !isPartlyBoldSentence(textNode, textNodeStatistics)
+                && !isEndOfIndentedBlock(textNode, prevNode, nextNode, textNodeStatistics)) {
                 textNode.setSemanticType(SemanticType.HEADING);
             }
             if (textNode.getSemanticType() == SemanticType.HEADING && textNode.getInitialSemanticType() == SemanticType.LIST) {
@@ -355,6 +357,45 @@ public class HeadingProcessor {
 
     private static final int LONG_TEXT_MIN_LINES = 3;
 
+    private static final java.util.regex.Pattern SENTENCE = java.util.regex.Pattern.compile(
+        "(?s).*(?:[.?!][\u201d\u2019\"')]*\\s*|\\p{Ll}[\u201d\u2019\"')]*\\. \\p{Lu}.*)");
+    private static final double MIN_PLAIN_SHARE = 0.3;
+
+    /**
+     * Whether the node is a sentence no larger than the body with only some words in bold
+     * ("We <b>overlook the significance</b> of those things ..."). A heading of that size
+     * is bold throughout.
+     */
+    static boolean isPartlyBoldSentence(SemanticTextNode textNode, TextNodeStatistics statistics) {
+        if (textNode.getValue() == null || textNode.getFontSize() > statistics.getDominantFontSize() + FONT_SIZE_TOLERANCE
+            || !SENTENCE.matcher(textNode.getValue()).matches()) {
+            return false;
+        }
+        double bold = 0;
+        int lines = 0;
+        for (org.verapdf.wcag.algorithms.entities.content.TextColumn column : textNode.getColumns()) {
+            for (TextLine line : column.getLines()) {
+                bold += ParagraphProcessor.boldShare(line);
+                lines++;
+            }
+        }
+        return bold > 0 && bold <= (1 - MIN_PLAIN_SHARE) * lines;
+    }
+
+    /**
+     * Whether the node is the last sentence of a block set in from the text ("All As are
+     * B." / "C is B." / "<b>Thus, C is also A.</b>"): it lines up with the sentence above and
+     * the text below starts further left. A heading does not stand further in than its text.
+     */
+    static boolean isEndOfIndentedBlock(SemanticTextNode textNode, SemanticTextNode previous, SemanticTextNode next,
+                                        TextNodeStatistics statistics) {
+        return previous != null && next != null && textNode.getValue() != null && previous.getValue() != null
+            && textNode.getFontSize() <= statistics.getDominantFontSize() + FONT_SIZE_TOLERANCE
+            && textNode.getValue().trim().endsWith(".") && previous.getValue().trim().endsWith(".")
+            && Math.abs(textNode.getLeftX() - previous.getLeftX()) <= 1
+            && next.getLeftX() < textNode.getLeftX() - textNode.getFontSize();
+    }
+
     /** A line to fill in ("Total score:_______ /50"). */
     static boolean isFormField(SemanticTextNode textNode) {
         String value = textNode.getValue();
@@ -373,7 +414,7 @@ public class HeadingProcessor {
 
     /** "Conclusion: Therefore, B.", "Conclusion 2: We need to set off now. [WRONG!]". */
     private static final java.util.regex.Pattern LABELLED_SENTENCE = java.util.regex.Pattern.compile(
-        "\\s*\\p{Lu}\\p{L}+(?:\\s?\\d{1,2})?:\\s.*\\p{L}.*[.?!][\u201d\u2019\"')]*(?:\\s*\\[[^\\]]*])?\\s*",
+        "\\s*\\p{Lu}\\p{L}+(?:\\s?\\d{1,2})?:\\s.*\\p{L}.*[.?!][\u201d\u2019\"')]*(?:\\s*(?:\\[[^\\]]*]|\\([^)]*\\)))?\\s*",
         java.util.regex.Pattern.DOTALL);
     private static final java.util.regex.Pattern NUMBERED_LABEL = java.util.regex.Pattern.compile(
         "\\s*(\\p{Lu}\\p{L}+)\\s?\\d{1,2}:\\s.*", java.util.regex.Pattern.DOTALL);

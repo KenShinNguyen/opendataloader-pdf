@@ -163,6 +163,7 @@ public class MarkdownGenerator implements Closeable {
                 if (selectedPageNumbers.isEmpty() || selectedPageNumbers.contains(pageNumber + 1)) {
                     writePageSeparator(pageNumber);
                 }
+                inFillInLines = false;
                 for (IObject content : contents.get(pageNumber)) {
                     boolean inFlat = isSupportedContent(content) || content instanceof SemanticHeaderOrFooter;
                     int index = inFlat ? flatIndex++ : -1;
@@ -176,6 +177,9 @@ public class MarkdownGenerator implements Closeable {
                     }
                     if (!(content instanceof SemanticHeading || content instanceof PDFList)) {
                         listLabel = null;
+                    }
+                    if (isRepeatedFillIn(content)) {
+                        continue;
                     }
                     if (isPlainParagraph(content)) {
                         String joined = joinBrokenParagraph(flat, index, consumed);
@@ -1010,7 +1014,25 @@ public class MarkdownGenerator implements Closeable {
     }
 
     /** The text escaped for Markdown, with its emphasis when that is asked for. */
+    /** Dots to write on, which can fill many lines of a workbook page. */
+    private static final Pattern FILL_IN_LINES = Pattern.compile("…(?:[\\s….]*…){5,}\\.*");
+    private static final Pattern FILL_IN_ONLY = Pattern.compile("[\\s.]*…{2}[\\s….]*");
+    private static final String FILL_IN_LINE = "…………";
+    private boolean inFillInLines = false;
+
+    /** Whether the content only goes on with the lines to write on right before it. */
+    boolean isRepeatedFillIn(IObject content) {
+        boolean previous = inFillInLines;
+        inFillInLines = isPlainParagraph(content) && FILL_IN_ONLY.matcher(((SemanticTextNode) content).getValue()).matches();
+        return previous && inFillInLines;
+    }
+
     private String styledText(String value, List<TextLine> lines, int plainPrefix, boolean heading) {
+        String text = correctedText(value, lines, plainPrefix, heading);
+        return text.contains("……") ? FILL_IN_LINES.matcher(text).replaceAll(FILL_IN_LINE) : text;
+    }
+
+    private String correctedText(String value, List<TextLine> lines, int plainPrefix, boolean heading) {
         return emphasis ? MarkdownEmphasis.resolve(getCorrectMarkdownString(
                 MarkdownEmphasis.mark(value, lines, plainPrefix, heading, isInsideTable())), isInsideTable() && !isInsidePipeTable()) : getCorrectMarkdownString(value);
     }

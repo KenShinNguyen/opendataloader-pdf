@@ -419,6 +419,7 @@ public class DocumentProcessor {
                     }
                     pageContents = TextLineProcessor.processTextLines(pageContents);
                     TextLineProcessor.restoreSymbolBullets(pageContents);
+                    TextLineProcessor.removeClippedDescenders(pageContents);
                     contents.set(pageNumber, pageContents);
                 })
             ).get();
@@ -453,6 +454,7 @@ public class DocumentProcessor {
                 // place. (Remaining hardening is tracked in the internal tasks tracker.)
                 // new TableOfContentsProcessor().processTableOfContents(contents);
                 contents.replaceAll(pageContents -> pageContents == null ? null : PlainListProcessor.process(pageContents));
+                TitledListingProcessor.process(contents);
                 ListProcessor.processLists(contents, false);
             }
 
