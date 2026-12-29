@@ -102,6 +102,13 @@ def locate(md, before, run, after, index=0, count=1):
         if count > 1:
             # Steps repeated on a page, "Premise 1: ...": in their order, or not at all.
             return found[index].span(1) if len(found) == count else None
+    if count == 1 and len(run) > 5 and run.isalpha():
+        # The repairs can restore the hyphen of a compound that a line break cut.
+        found = list(re.finditer(r"(?<!\w)" + "-?".join(run) + r"(?!\w)", md))
+        near = pattern(before[-10:]) if before.strip() else ""
+        found = [m for m in found if re.search(near + r"\s*\Z", md[max(0, m.start() - 30):m.start()])]
+        if len(found) == 1:
+            return found[0].span()
     return None
 
 

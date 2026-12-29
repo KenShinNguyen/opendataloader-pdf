@@ -291,6 +291,15 @@ public class MarkdownGeneratorTest {
     }
 
     @Test
+    void testLiteralAsterisksAreEscaped() {
+        MarkdownGenerator generator = newGeneratorForEscaping();
+        assertEquals("the sign \\*. Searching garden\\* finds", generator.getCorrectMarkdownString("the sign *. Searching garden* finds"));
+        for (String text : List.of("0.05* and 0.01**", "*p < 0.05, **p < 0.01", "2 * 3 * 4", "* Source: a report")) {
+            assertEquals(text, generator.getCorrectMarkdownString(text));
+        }
+    }
+
+    @Test
     void testGetCorrectMarkdownString_removesNullCharacter() {
         MarkdownGenerator generator = newGeneratorForEscaping();
         assertEquals("ab", generator.getCorrectMarkdownString("a\u0000b"));

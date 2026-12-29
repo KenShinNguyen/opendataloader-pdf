@@ -536,6 +536,24 @@ public class GeneratorUtils {
     private static final Pattern OPEN_WEB_ADDRESS = Pattern.compile("(?:https?://|www\\.)\\S*[\\p{L}\\d]$");
     private static final Pattern REST_OF_WEB_ADDRESS = Pattern.compile("^(?:[./?&=_%#]\\p{Alnum}|(\\p{Ll}+)(?=[.;,)]|$))");
 
+    /** A web address with a space typed into its last word: "http://.../garden-ma nual." */
+    private static final Pattern SPACED_WEB_ADDRESS = Pattern.compile("(?:https?://|www\\.)\\S*[-/]\\p{Ll}+( )(\\p{Ll}{2,4})(?=[.;,)](?:\\s|$))");
+
+    /** Closes the space inside a web address when what follows it is not a word. */
+    public static String joinWebAddresses(String text) {
+        if (!text.contains("://") && !text.contains("www.")) {
+            return text;
+        }
+        StringBuilder result = new StringBuilder(text);
+        Matcher matcher = SPACED_WEB_ADDRESS.matcher(text);
+        for (int removed = 0; matcher.find(); ) {
+            if (!isEnglishWord(matcher.group(2))) {
+                result.deleteCharAt(matcher.start(1) - removed++);
+            }
+        }
+        return result.toString();
+    }
+
     /**
      * Whether a line break cuts a web address: "http://.../garden-ma" / "nual." The next
      * line goes on with a sign of an address or with letters that are not a word.

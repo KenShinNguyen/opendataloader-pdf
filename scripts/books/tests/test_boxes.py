@@ -26,6 +26,17 @@ class BoxTests(unittest.TestCase):
         self.assertEqual(quote_boxes(["It rains every day."], md), md)
         self.assertEqual(quote_boxes(["It rains every day."] * 2, md).count("> It rains"), 2)
 
+    def test_dots_to_write_on_belong_to_the_box(self):
+        md = "Before\n\nI like gardens because …………\n\n…………\n\nand I dislike weeds because …………\n\n…………\n\nAfter"
+        box = "I like gardens because ……\n………\nand I dislike weeds because ……\n………"
+        self.assertEqual(quote_boxes([box], md).count("\n> "), 4)
+        self.assertTrue(quote_boxes([box], md).endswith("> …………\n\nAfter"))
+
+    def test_a_restored_hyphen_keeps_its_emphasis(self):
+        _, runs = emphasis.split("Stop them from **cherrypicking** the best ones.")
+        self.assertEqual(emphasis.restore("Stop them from cherry-picking the best ones.", runs),
+                         "Stop them from **cherry-picking** the best ones.")
+
     def test_lost_bullets_are_reported(self):
         ref = Reference("Dig the bed\nSow the seeds\nWater them", "text", False, bullets=3)
         self.assertIn("check-bullets", assess(ref, "Dig the bed\n\nSow the seeds\n\nWater them")["issues"])

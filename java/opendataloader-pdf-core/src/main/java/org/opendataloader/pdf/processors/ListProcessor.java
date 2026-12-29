@@ -510,6 +510,9 @@ public class ListProcessor {
      * apart, and each one cut the paragraph it stands in.
      */
     private static boolean isProseSeries(TextListInterval interval) {
+        if (isNumberedTitleSeries(interval)) {
+            return true;
+        }
         Set<String> words = new HashSet<>();
         int numbered = 0;
         for (ListItemTextInfo info : interval.getListItemsInfos()) {
@@ -527,6 +530,21 @@ public class ListProcessor {
         }
         // "Company A", "Company B" repeat the word and count with the letter after it.
         return numbered > 0 || words.size() == interval.getNumberOfListItems();
+    }
+
+    private static final Pattern NUMBER_IN_BRACKETS = Pattern.compile("^\\s*\\(\\d{1,2}\\)\\s");
+
+    /** "<b>(1) Dig the bed:</b> first ...": passages with a numbered title, which a bullet would only double. */
+    private static boolean isNumberedTitleSeries(TextListInterval interval) {
+        int titles = 0;
+        for (ListItemTextInfo info : interval.getListItemsInfos()) {
+            if (!NUMBER_IN_BRACKETS.matcher(info.getListItemValue().getValue()).find()) {
+                return false;
+            }
+            titles += ParagraphProcessor.startsWithBoldLabel(info.getListItemValue()) ? 1 : 0;
+        }
+        // The title can fill its first line, or its number can be set in plain weight.
+        return titles > 0 && 2 * titles >= interval.getNumberOfListItems();
     }
 
     /** "<b>Premise 1:</b> all fish ...": its own bold label, which a bullet would only double. */
