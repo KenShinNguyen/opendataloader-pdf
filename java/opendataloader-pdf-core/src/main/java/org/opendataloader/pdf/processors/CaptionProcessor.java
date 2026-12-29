@@ -166,9 +166,13 @@ public class CaptionProcessor {
     /** A paragraph beside the figure that goes on in the next column or on the next page. */
     static boolean isCutProse(SemanticTextNode node) {
         String value = node.getValue() == null ? "" : node.getValue().trim();
-        return node.getLinesNumber() >= MIN_CUT_PROSE_LINES && !value.isEmpty()
-                && !FIGURE_LABEL.matcher(value).find()
-                && (Character.isLowerCase(value.charAt(value.length() - 1)) || value.endsWith(","));
+        if (value.isEmpty() || FIGURE_LABEL.matcher(value).find()) {
+            return false;
+        }
+        return node.getLinesNumber() >= MIN_CUT_PROSE_LINES
+                && (Character.isLowerCase(value.charAt(value.length() - 1)) || value.endsWith(","))
+                // or that began in the last column or on the last page
+                || node.getLinesNumber() > 1 && Character.isLowerCase(value.charAt(0));
     }
 
     private static void acceptImageCaption(List<IObject> contents, SemanticFigure imageNode,

@@ -195,17 +195,23 @@ public final class PlainListProcessor {
     }
 
     private static PDFList nest(List<Entry> entries) {
+        return nest(entries.stream().map(entry -> entry.lines).collect(Collectors.toList()),
+                entries.stream().map(Entry::depth).collect(Collectors.toList()));
+    }
+
+    /** One list of the given items, each under the last item of a smaller depth before it. */
+    static PDFList nest(List<List<TextLine>> entries, List<Integer> entryDepths) {
         PDFList root = new PDFList();
         // the open item at each depth and the list that holds it
         List<ListItem> items = new ArrayList<>();
         List<Integer> depths = new ArrayList<>();
-        for (Entry entry : entries) {
-            int depth = entry.depth();
+        for (int i = 0; i < entries.size(); i++) {
+            int depth = entryDepths.get(i);
             while (!depths.isEmpty() && depths.get(depths.size() - 1) >= depth) {
                 depths.remove(depths.size() - 1);
                 items.remove(items.size() - 1);
             }
-            ListItem item = item(entry.lines);
+            ListItem item = item(entries.get(i));
             if (items.isEmpty()) {
                 root.add(item);
             } else {

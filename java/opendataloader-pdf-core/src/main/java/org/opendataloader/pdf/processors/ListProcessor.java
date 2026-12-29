@@ -16,6 +16,7 @@
 package org.opendataloader.pdf.processors;
 
 import org.opendataloader.pdf.utils.BulletedParagraphUtils;
+import org.opendataloader.pdf.utils.GeneratorUtils;
 import org.verapdf.as.ASAtom;
 import org.verapdf.wcag.algorithms.entities.INode;
 import org.verapdf.wcag.algorithms.entities.IObject;
@@ -103,6 +104,9 @@ public class ListProcessor {
     public static void processLists(List<List<IObject>> contents, boolean isTableCell) {
         List<TextListInterval> intervalsList = getTextLabelListIntervals(contents);
         for (TextListInterval interval : intervalsList) {
+            if (isProseSeries(interval)) {
+                continue;
+            }
             for (ListItemTextInfo info : interval.getListItemsInfos()) {
                 info.getListItemValue().setListLine(true);
             }
@@ -473,7 +477,7 @@ public class ListProcessor {
     }
 
     private static boolean isCorrectList(TextListInterval interval) {//move inside arabic numeration detection
-        return !isDoubles(interval) && !isTitleSeries(interval);
+        return !isDoubles(interval) && !isTitleSeries(interval) && !isProseSeries(interval);
     }
 
     /** A box or chapter title that ends in its number: "Smart Study 0.2", "CHAPTER 9". */
@@ -493,6 +497,36 @@ public class ListProcessor {
             pages.add(info.getPageNumber());
         }
         return pages.size() > 1 && 2 * pages.size() > interval.getNumberOfListItems();
+    }
+
+    /** "as", "at": two words that would also be the 45th and 46th letter label. */
+    private static final Pattern WORD_LABEL = Pattern.compile("(\\p{L}{2,})\\s+\\S.*", Pattern.DOTALL);
+    /** "Example (1) is a case of ...", "Statement (1) – that I should ...": prose about a numbered example. */
+    private static final Pattern NUMBERED_SUBJECT = Pattern.compile(
+        "\\p{Lu}\\p{Ll}+ \\(\\d{1,2}\\) (?:[–—-] )?\\p{Ll}.*", Pattern.DOTALL);
+
+    /**
+     * Whether the labels are the first words of ordinary sentences. Such lines can be pages
+     * apart, and each one cut the paragraph it stands in.
+     */
+    private static boolean isProseSeries(TextListInterval interval) {
+        Set<String> words = new HashSet<>();
+        int numbered = 0;
+        for (ListItemTextInfo info : interval.getListItemsInfos()) {
+            String value = info.getListItemValue().getValue().trim();
+            Matcher word = WORD_LABEL.matcher(value);
+            boolean isWord = NumberingStyleNames.ENGLISH_LETTERS.equals(interval.getNumberingStyle())
+                && word.matches() && GeneratorUtils.isEnglishWord(word.group(1).toLowerCase(Locale.ROOT));
+            if (NUMBERED_SUBJECT.matcher(value).matches()) {
+                numbered++;
+            } else if (isWord) {
+                words.add(word.group(1).toLowerCase(Locale.ROOT));
+            } else {
+                return false;
+            }
+        }
+        // "Company A", "Company B" repeat the word and count with the letter after it.
+        return numbered > 0 || words.size() == interval.getNumberOfListItems();
     }
 
     private static boolean isDoubles(TextListInterval interval) {

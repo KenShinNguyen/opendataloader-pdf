@@ -88,7 +88,9 @@ Có thể chạy từ PowerShell trong thư mục chương trình để chỉ đ
 .\Full.bat --root "D:\OneDrive\KINDLE" --force
 ```
 
-OCR chỉ chạy với trang nghi scan hoặc văn bản thiếu, ít khớp hay lỗi ký tự. Nếu thiếu bộ ngôn ngữ đã yêu cầu, trang cần OCR được đánh dấu **ocr-unavailable**. Sau khi cài ngôn ngữ, chạy lại. Không cần Docling, PyTorch, GPU hay dịch vụ AI. Sách được xử lý tại máy. Thư mục OneDrive vẫn đồng bộ theo thiết lập của Windows.
+OCR cả trang chỉ chạy với trang nghi scan hoặc văn bản thiếu, ít khớp hay lỗi ký tự. Nếu thiếu bộ ngôn ngữ đã yêu cầu, trang cần OCR được đánh dấu **ocr-unavailable**. Sau khi cài ngôn ngữ, chạy lại. Không cần Docling, PyTorch, GPU hay dịch vụ AI. Sách được xử lý tại máy. Thư mục OneDrive vẫn đồng bộ theo thiết lập của Windows.
+
+Với các trang còn lại, chế độ SMART và FULL đọc chữ nằm trong từng ảnh (bài tập, biểu mẫu, sơ đồ, bảng chụp) và chép vào khối trích dẫn ngay dưới ảnh, sau dấu `<!-- OCR image -->`. Ảnh gốc luôn được giữ. Dòng có độ tin cậy thấp, ảnh lặp từ ba lần, ảnh rất nhỏ, ảnh trong bảng và chữ đã có trong trang được bỏ qua. Trang được gắn **verify-ocr**, trường **ocr_images** ghi số ảnh đã đọc. Chữ trang trí, ô đánh dấu và bảng nhiều cột trong ảnh có thể bị đọc sai thứ tự: đối chiếu với ảnh trước khi dịch. Dùng `--ocr off` để tắt.
 
 ## Đọc báo cáo và tiếp tục
 

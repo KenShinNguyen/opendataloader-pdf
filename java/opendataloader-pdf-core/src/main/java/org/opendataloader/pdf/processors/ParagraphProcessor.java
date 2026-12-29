@@ -47,14 +47,15 @@ public class ParagraphProcessor {
             }
         }
         List<TextBlock> paragraphs = new ArrayList<>(blocks.size());
+        boolean glossary = isGlossary(blocks);
         for (List<TextBlock> run : splitAtParagraphGaps(blocks)) {
-            paragraphs.addAll(detectParagraphs(run));
+            paragraphs.addAll(detectParagraphs(run, glossary));
         }
         return getContentsWithDetectedParagraphs(contents, paragraphs);
     }
 
-    private static List<TextBlock> detectParagraphs(List<TextBlock> blocks) {
-        blocks = joinRunInLabels(blocks);
+    private static List<TextBlock> detectParagraphs(List<TextBlock> blocks, boolean glossary) {
+        blocks = joinRunInLabels(blocks, glossary);
         blocks = detectParagraphsWithJustifyAlignments(blocks);
         blocks = detectFirstAndLastLinesOfParagraphsWithJustifyAlignments(blocks);
         blocks = detectParagraphsWithLeftAlignments(blocks, true);
@@ -63,7 +64,7 @@ public class ParagraphProcessor {
         blocks = detectParagraphsWithCenterAlignments(blocks);
         blocks = detectParagraphsWithRightAlignments(blocks);
         blocks = detectTwoLinesParagraphs(blocks);
-        return processOtherLines(blocks);
+        return joinBoldTails(processOtherLines(blocks));
     }
 
     /** A line pitch this many times the pitch next to it leaves a blank space between paragraphs. */
@@ -73,6 +74,9 @@ public class ParagraphProcessor {
     /** A line ending this many font sizes short of the text it stands in is the last of its paragraph. */
     private static final double SHORT_LINE_RATIO = 2.0;
     private static final double SAME_SIZE_TOLERANCE = 0.05;
+    /** A gap this wide between two paragraphs of one pitch divides them even after a line that fills the column. */
+    private static final double WIDE_GAP_RATIO = 1.7;
+    private static final double SAME_PITCH_TOLERANCE = 0.1;
     private static final double BOLD_WEIGHT = 600;
     private static final String SENTENCE_END = ".?!:;\u2026";
     private static final String CLOSING_MARKS = "\u201d\u2019\"')]";
@@ -107,7 +111,7 @@ public class ParagraphProcessor {
         if (Double.isNaN(gap)) {
             return false;
         }
-        if (gap > PARAGRAPH_GAP_RATIO * line.getFontSize() && startsWithBoldLabel(next)) {
+        if (gap > PARAGRAPH_GAP_RATIO * line.getFontSize() && isSetApartByWeight(line, next)) {
             return true;
         }
         double above = index > 1 ? linePitch(blocks.get(index - 2).getLastLine(), line) : Double.NaN;
@@ -127,8 +131,50 @@ public class ParagraphProcessor {
         }
         // Without a full stop the sentence may go on past a tall formula or a figure.
         double right = Math.max(next.getRightX(), Double.isNaN(above) ? 0 : blocks.get(index - 2).getLastLine().getRightX());
+        boolean betweenParagraphs = gap >= WIDE_GAP_RATIO * pitch && Math.abs(above - below) <= SAME_PITCH_TOLERANCE * pitch;
         return !Character.isLowerCase(nextText.codePointAt(0))
-            && line.getRightX() < right - SHORT_LINE_RATIO * line.getFontSize();
+            && (betweenParagraphs || line.getRightX() < right - SHORT_LINE_RATIO * line.getFontSize());
+    }
+
+    /**
+     * Whether the weight of two lines with a blank space between them shows that the second
+     * starts a paragraph: a bold term up to its colon, a bold term under another one, or a
+     * line all in bold ("Conclusion: ...") under a complete sentence that is not.
+     */
+    private static boolean isSetApartByWeight(TextLine line, TextLine next) {
+        String nextText = next.getValue().trim();
+        if (startsWithBoldLabel(next)) {
+            return true;
+        }
+        if (nextText.isEmpty() || !Character.isUpperCase(nextText.codePointAt(0))) {
+            return false;
+        }
+        double share = boldShare(line);
+        double nextShare = boldShare(next);
+        return nextShare == 1 && share < 1 && endsSentence(line.getValue().trim())
+            || share < 1 && nextShare < 1 && startsBold(line) && startsBold(next);
+    }
+
+    private static boolean startsBold(TextLine line) {
+        for (TextChunk chunk : line.getTextChunks()) {
+            if (!chunk.isWhiteSpaceChunk()) {
+                return chunk.getFontWeight() >= BOLD_WEIGHT;
+            }
+        }
+        return false;
+    }
+
+    /** Share of the characters of a line that are set in bold. */
+    static double boldShare(TextLine line) {
+        int bold = 0;
+        int all = 0;
+        for (TextChunk chunk : line.getTextChunks()) {
+            if (!chunk.isWhiteSpaceChunk()) {
+                all += chunk.getValue().length();
+                bold += chunk.getFontWeight() >= BOLD_WEIGHT ? chunk.getValue().length() : 0;
+            }
+        }
+        return all == 0 ? 0 : (double) bold / all;
     }
 
     /**
@@ -225,11 +271,11 @@ public class ParagraphProcessor {
      * definition that runs on under it in lower case, in plain weight and indented. Read
      * apart, the label came out as a heading.
      */
-    private static List<TextBlock> joinRunInLabels(List<TextBlock> blocks) {
+    private static List<TextBlock> joinRunInLabels(List<TextBlock> blocks, boolean glossary) {
         List<TextBlock> result = new ArrayList<>(blocks.size());
         for (TextBlock block : blocks) {
             TextBlock previous = result.isEmpty() ? null : result.get(result.size() - 1);
-            if (previous != null && previous.getLinesNumber() == 1 && isRunInLabel(previous.getLastLine(), block.getFirstLine())) {
+            if (previous != null && previous.getLinesNumber() == 1 && isRunInLabel(previous.getLastLine(), block.getFirstLine(), glossary)) {
                 previous.add(block.getLines());
                 previous.setTextAlignment(TextAlignment.LEFT);
                 previous.setHasStartLine(true);
@@ -240,11 +286,53 @@ public class ParagraphProcessor {
         return result;
     }
 
-    private static boolean isRunInLabel(TextLine line, TextLine next) {
+    /**
+     * Joins the end of a bold term that wrapped to a line of its own ("... searching and
+     * <b>close</b>" / "<b>reading</b>.") to its sentence. The line is all in bold, unlike the
+     * sentence, which had set it apart as a heading.
+     */
+    private static List<TextBlock> joinBoldTails(List<TextBlock> blocks) {
+        List<TextBlock> result = new ArrayList<>(blocks.size());
+        for (TextBlock block : blocks) {
+            TextBlock previous = result.isEmpty() ? null : result.get(result.size() - 1);
+            if (previous != null && block.getLinesNumber() == 1 && isBoldTail(previous.getLastLine(), block.getFirstLine())) {
+                previous.add(block.getLines());
+            } else {
+                result.add(block);
+            }
+        }
+        return result;
+    }
+
+    private static boolean isBoldTail(TextLine line, TextLine next) {
+        String text = line.getValue().trim();
+        String nextText = next.getValue().trim();
+        TextChunk last = line.getLastTextChunk();
+        double pitch = linePitch(line, next);
+        return !text.isEmpty() && !nextText.isEmpty() && Character.isLowerCase(nextText.codePointAt(0))
+            && Character.isLetter(text.codePointBefore(text.length())) && boldShare(line) < 1
+            && last != null && last.getFontWeight() >= BOLD_WEIGHT && startsBold(next)
+            && !Double.isNaN(pitch) && pitch <= PARAGRAPH_GAP_RATIO * line.getFontSize()
+            && Math.abs(next.getLeftX() - line.getLeftX()) <= 1 && line.isHiddenText() == next.isHiddenText();
+    }
+
+    /** Whether several definitions of the page run on in lower case; one of them may start with a capital. */
+    private static boolean isGlossary(List<TextBlock> blocks) {
+        int labels = 0;
+        for (int i = 1; i < blocks.size(); i++) {
+            labels += isRunInLabel(blocks.get(i - 1).getLastLine(), blocks.get(i).getFirstLine(), false) ? 1 : 0;
+        }
+        return labels >= MIN_GLOSSARY_LABELS;
+    }
+
+    private static final int MIN_GLOSSARY_LABELS = 3;
+
+    private static boolean isRunInLabel(TextLine line, TextLine next, boolean glossary) {
         String text = line.getValue().trim();
         String nextText = next.getValue().trim();
         double pitch = linePitch(line, next);
-        return text.endsWith(":") && !nextText.isEmpty() && Character.isLowerCase(nextText.codePointAt(0))
+        return text.endsWith(":") && !nextText.isEmpty() && (Character.isLowerCase(nextText.codePointAt(0))
+            || glossary && next.getLeftX() - line.getLeftX() >= line.getFontSize())
             && averageWeight(line) >= averageWeight(next) + MIN_HEADING_WEIGHT_STEP
             && !Double.isNaN(pitch) && pitch <= PARAGRAPH_GAP_RATIO * line.getFontSize()
             && next.getLeftX() >= line.getLeftX() - 1

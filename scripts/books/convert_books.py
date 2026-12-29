@@ -1,8 +1,10 @@
 """Batch conversion of a local PDF library, with per-book and OCR checkpoints."""
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import hashlib
+import html
 import json
 import logging
 import os
@@ -31,7 +33,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 11
+VERSION = 12
 NATIVE = "OPENDATALOADER_PDF_NATIVE"
 
 
@@ -224,6 +226,76 @@ def choose_pages(source, document, fast, cache, mode, engine):
     return list(reports.values())
 
 
+def ocr_image(engine, path, key, cache):
+    saved = cache / f"ocr-image-{key}.json"
+    if saved.exists():
+        return read_json(saved)
+    try:
+        lines = engine.read_image(path)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        logging.exception("OCR ảnh %s", path.name)
+        return None
+    write_json(saved, lines)
+    return lines
+
+
+def quote_image_text(lines):
+    """OCR output is plain text, never trust it as active HTML or Markdown."""
+    quoted = []
+    for line in lines:
+        line = re.sub(r"([\\`*_\[\]|])", r"\\\1", html.escape(line, quote=False))
+        line = re.sub(r"^([#+>-]|\d+(?=[.)](?:\s|$)))", lambda m: "\\" + m[0] if not m[0].isdigit() else m[0] + "\\", line)
+        quoted.append(("> " + line).rstrip())
+    return "\n".join(["<!-- OCR image -->", "", *quoted])
+
+
+def add_image_text(engine, cache, pages, reports):
+    """Quote the text that exercises, forms and diagrams keep inside a picture, below it."""
+    media = (cache / "fast" / "media").resolve(), (cache / "retry" / "media").resolve()
+    found = {}
+    for item in reports:
+        n = item["page"]
+        # The page itself was already read, its pictures included.
+        if "<!-- OCR -->" in pages[n]:
+            continue
+        for match in IMAGE.finditer(pages[n]):
+            path = media[item["pass"] == "retry"] / match[2]
+            if path.is_file():
+                found[n, match[2]] = path, digest(path)
+    counts = Counter(key for _, key in found.values())
+    # A picture repeated through the book is a logo or an icon.
+    wanted = {key: path for path, key in found.values() if counts[key] < 3}
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        texts = dict(zip(wanted, pool.map(lambda key: ocr_image(engine, wanted[key], key, cache), wanted)))
+    for item in reports:
+        n = item["page"]
+        page_words = set(tokens(plain(pages[n])))
+        output = []
+        table = 0
+        for line in pages[n].split("\n"):
+            output.append(line)
+            table += line.count("<table") - line.count("</table")
+            if table > 0 or line.lstrip().startswith("|"):
+                continue
+            for match in IMAGE.finditer(line):
+                key = found.get((n, match[2]), (None, None))[1]
+                lines = texts.get(key, [])
+                if lines is None:
+                    if "ocr-failed" not in item["issues"]:
+                        item["issues"].append("ocr-failed")
+                    continue
+                words = tokens(" ".join(lines))
+                # Text that is also in the text layer would only be repeated.
+                if not words or sum(word in page_words for word in words) >= 0.9 * len(words):
+                    continue
+                output.extend(["", quote_image_text(lines)])
+                item["ocr_images"] = item.get("ocr_images", 0) + 1
+        if item.get("ocr_images"):
+            pages[n] = "\n".join(output)
+            if "verify-ocr" not in item["issues"]:
+                item["issues"].append("verify-ocr")
+
+
 def export_media(folder, cache, mode, pages, reports, *, drop_small_icons=False):
     if mode == "text":
         return
@@ -318,6 +390,8 @@ def book(source, output, logs, mode, engine, force=False, *,
         pages = extract(source, cache / "fast", mode, tagged, range(1, len(doc) + 1))
         reports = choose_pages(source, doc, pages, cache, mode, engine)
     restore_emphasis(cache, pages, reports)
+    if engine and mode != "text":
+        add_image_text(engine, cache, pages, reports)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         staged = Path(temp) / "ready"
         staged.mkdir()

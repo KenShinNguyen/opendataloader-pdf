@@ -27,6 +27,8 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import org.verapdf.wcag.algorithms.entities.IObject;
 import java.util.List;
 import org.verapdf.wcag.algorithms.entities.lists.ListItem;
 import org.verapdf.wcag.algorithms.entities.lists.PDFList;
@@ -72,6 +74,22 @@ public class MarkdownGeneratorTest {
         config.setIncludeHeaderFooter(true);
         new MarkdownGenerator(out, config).writeContents(List.of(header, footer), false);
         assertEquals("Báo cáo 2025\n\n\n\nTrang 2\n\n\n\n", out.toString());
+    }
+
+    @Test
+    void linesToWriteOnAreShortenedAndNotRepeated() throws IOException {
+        StringWriter out = new StringWriter();
+        List<IObject> contents = new ArrayList<>();
+        for (String text : new String[]{"Why? " + "\u2026".repeat(60), "\u2026".repeat(80), "\u2026".repeat(80), "Wait\u2026 what?"}) {
+            SemanticParagraph paragraph = new SemanticParagraph();
+            paragraph.add(line(text, "Body", 100));
+            contents.add(paragraph);
+        }
+        MarkdownGenerator generator = new MarkdownGenerator(out, new Config());
+        contents.removeIf(generator::isRepeatedFillIn);
+        generator.writeContents(contents, false);
+        String dots = "\u2026".repeat(4);
+        assertEquals("Why? " + dots + "\n\n" + dots + "\n\nWait\u2026 what?\n\n", out.toString());
     }
 
     @Test

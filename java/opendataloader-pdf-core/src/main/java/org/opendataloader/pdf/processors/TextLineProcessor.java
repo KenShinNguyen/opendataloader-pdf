@@ -32,6 +32,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.Objects;
 import java.util.Set;
 
@@ -102,6 +103,30 @@ public class TextLineProcessor {
         }
         linkTextLinesWithConnectedLineArtBullet(newContents);
         return newContents;
+    }
+
+    /** What is left of a line whose upper part was cut off: "y g g g y g y", "q (y ) y". */
+    private static final Pattern DESCENDERS = Pattern.compile("[gjpqyQ,;()\\[\\]\\s]+");
+    private static final int MIN_DESCENDERS = 3;
+
+    /**
+     * Removes the lower edge of the last line of the previous page, which some page
+     * splitters print again at the top of the next one. Only the letters that reach
+     * below the base line are left of it, each on its own.
+     */
+    static void removeClippedDescenders(List<IObject> contents) {
+        TextLine top = null;
+        for (IObject item : contents) {
+            if (item instanceof TextLine && !((TextLine) item).isSpaceLine()
+                && (top == null || item.getTopY() > top.getTopY())) {
+                top = (TextLine) item;
+            }
+        }
+        String value = top == null ? "" : top.getValue().trim();
+        if (DESCENDERS.matcher(value).matches() && value.contains(" ")
+            && value.chars().filter(Character::isLetter).count() >= MIN_DESCENDERS) {
+            contents.remove(top);
+        }
     }
 
     // Some symbol subsets map their square bullet to a lower-case j.
