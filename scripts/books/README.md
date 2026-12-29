@@ -120,7 +120,7 @@ Công cụ dùng lớp chữ và tọa độ PDFium, không yêu cầu mô hình
 - `insets` và `columns` sắp lại trang mẫu chồng lấn và mục lục đánh số theo thứ tự lớp chữ khi nội dung khớp.
 - `sentence`, `caption`, `continuation` và `word-boundary` dùng văn bản nguồn để kiểm tra vị trí nối câu, dòng và từ. `check-sentence` báo khi cả hai cụm ba từ vẫn có mặt nhưng đoạn nối giữa chúng đã thay đổi. Xem ví dụ trong `sentence_gaps`.
 - `mind-map` dùng đường nối và các ô hình bầu dục để tạo danh sách lồng nhau. `paired-columns`, `branches` và `equation` dựng bảng cho một số dạng cột, sơ đồ và công thức có dấu cộng và dấu bằng. Hình dạng khác hoặc sơ đồ chỉ có ảnh vẫn cần xem PDF.
-- `quoted-boxes` ghi phần chữ trong khung có nền màu nhạt (ví dụ, đoạn trích) thành khối trích dẫn `>`. Chỉ áp dụng khi chữ trong khung khớp trọn các đoạn Markdown; khung chứa ảnh, bảng hoặc tiêu đề được giữ nguyên.
+- `quoted-boxes` ghi phần chữ trong khung có nền màu nhạt (ví dụ, đoạn trích) thành khối trích dẫn `>`. Chỉ áp dụng khi chữ trong khung khớp trọn các đoạn Markdown; khung chứa ảnh, bảng hoặc tiêu đề được giữ nguyên. Dòng chấm để viết tiếp trong khung cũng thuộc khối trích dẫn.
 - `clipped_margin` giữ phần chữ nghi bị lặp ở mép trên của hình trải qua hai trang. Kiểm tra ảnh gốc trước khi dịch chú thích. FULL giữ ảnh đối chiếu cho các sửa đổi bố cục và cảnh báo liên quan. Trang chỉ nối dòng thông thường không tạo thêm ảnh.
 
 Chạy lại từ PDF để nhận bản mới. Số phiên bản trong báo cáo giúp tránh dùng lại kết quả cũ. Đọc cảnh báo cùng ảnh gốc vì lớp chữ PDF cũng có thể sai thứ tự.

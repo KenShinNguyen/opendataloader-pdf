@@ -333,6 +333,28 @@ class ListingAndProseTest {
     }
 
     @Test
+    void numberedTitlesOfPassagesAreNotAList() {
+        List<List<IObject>> pages = new ArrayList<>(List.of(new ArrayList<>(List.of(
+            mixed(10, 90, 400, 200, "(1) Dig the bed:", 700, " roots need loose soil and air.", 400),
+            mixed(10, 90, 400, 160, "(2) Sow the seeds:", 700, " a finger deep is enough.", 400)))));
+        ListProcessor.processLists(pages, false);
+        assertThat(pages.get(0)).allSatisfy(object -> assertThat(object).isInstanceOf(TextLine.class));
+        pages = new ArrayList<>(List.of(new ArrayList<>(List.of(
+            line(10, 400, 200, "(1) dig the bed"), line(10, 400, 190, "(2) sow the seeds")))));
+        ListProcessor.processLists(pages, false);
+        assertThat(pages.get(0).get(0)).isInstanceOf(PDFList.class);
+    }
+
+    @Test
+    void aSpaceInsideAWebAddressIsClosed() {
+        assertThat(GeneratorUtils.joinWebAddresses("at http://example.org/the-garden-ma nual. The term"))
+            .isEqualTo("at http://example.org/the-garden-manual. The term");
+        for (String text : List.of("see http://example.org/the-garden too.", "see www.example.org/a-garden, and", "a ma nual.")) {
+            assertThat(GeneratorUtils.joinWebAddresses(text)).isEqualTo(text);
+        }
+    }
+
+    @Test
     void aBoldConclusionStartsAParagraph() {
         assertThat(paragraphs(
             mixed(10, 60, 400, 200, "Premise 2:", 700, " there is no rain left (not B)", 400),

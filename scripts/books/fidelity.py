@@ -234,6 +234,11 @@ def repair(ref, md, document, n, cited=()):
     with closing(document[n-1]) as page:
         md, more = recover(page, ref.text, md, cited)
         md, regions = recover_regions(page, ref.text, md)
+        # A space typed before a full stop: "an example . Consider".
+        spaced = re.sub(r"(?<=[^\W\d_]{2}) \.(?= [^\W\d_a-z])", ".", md)
+        if spaced != md:
+            regions = [*regions, "spacing"]
+            md = spaced
         if not page.get_rotation():
             with closing(page.get_textpage()) as textpage:
                 quoted = quote_boxes(tinted_boxes(page, textpage), md)

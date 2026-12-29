@@ -801,7 +801,9 @@ def tinted_boxes(page, textpage):
     for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_PATH]):
         x, y, right, top = obj.get_bounds()
         y, top = max(0, y), min(height, top)
-        if right - x < .25 * width or not 12 < top - y < .75 * height:
+        # The background of a page is as wide as its text or as high as the page.
+        limit = .9 if right - x < .8 * width else .75
+        if right - x < .25 * width or not 12 < top - y < limit * height:
             continue
         mode, stroke = ctypes.c_int(), ctypes.c_int()
         colour = [ctypes.c_uint() for _ in range(4)]
@@ -823,6 +825,9 @@ def tinted_boxes(page, textpage):
 def quote_boxes(boxes, md):
     """Quote the paragraphs that fill a tinted box, so that an example stands apart from the text."""
     wanted = [key for key in map(box_key, boxes) if sum(key.values()) >= 8]
+    # Dots to write on have no letters: they belong to the text that they follow.
+    blank = re.compile(r"[\s.…_]*[.…_]{4}[\s.…_]*")
+    open_ended = [box_key(text) for text in boxes if re.search(r"[.…_]{2}\s*$", text)]
     chunks = list(re.finditer(r"\S.*?(?=\s*(?:\n{2,}|\Z))", md, re.DOTALL))
     keys = [box_key(c[0]) for c in chunks]
     ranges = []
@@ -832,12 +837,14 @@ def quote_boxes(boxes, md):
         for i, key in enumerate(keys):
             total = Counter()
             for j in range(i, len(keys)):
-                if not key:
+                if not key or not keys[j] and not blank.fullmatch(chunks[j][0]):
                     break
                 total.update(keys[j])
                 if not total <= want:
                     break
                 if total == want:
+                    while want in open_ended and j + 1 < len(chunks) and blank.fullmatch(chunks[j + 1][0]):
+                        j += 1
                     found.append((i, j))
                     break
         if len(found) == wanted.count(want):

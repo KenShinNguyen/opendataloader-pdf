@@ -1332,12 +1332,31 @@ public class MarkdownGenerator implements Closeable {
         if (value == null) {
             return "";
         }
-        String sanitized = value.replace("\u0000", "");
+        String sanitized = GeneratorUtils.joinWebAddresses(value.replace("\u0000", ""));
         sanitized = TAG_OPENING.matcher(sanitized).replaceAll(Matcher.quoteReplacement("\\<"));
         if (isInsidePipeTable()) {
             sanitized = sanitized.replace("|", "\\|");
         }
+        if (!isInsideTable() || isInsidePipeTable()) {
+            sanitized = escapeAsterisks(sanitized);
+        }
         return resolveFootnoteMarkers(sanitized);
+    }
+
+    /** An asterisk that would open emphasis, and a later one that would close it. */
+    private static final Pattern LITERAL_EMPHASIS = Pattern.compile(
+            "(?<![^\\s\\p{Punct}\\p{Pi}\\p{Ps}])(?<![*\\\\])\\*(?![\\s*]).*?[^\\s*]\\*(?!\\*)", Pattern.DOTALL);
+
+    /**
+     * Escapes the asterisks of a text that Markdown would read as emphasis and drop: "the
+     * sign *. Searching garden* finds". One on its own, as after a value, stays as it is.
+     */
+    private static String escapeAsterisks(String text) {
+        Matcher matcher = LITERAL_EMPHASIS.matcher(text);
+        if (text.indexOf('*') == text.lastIndexOf('*') || !matcher.find()) {
+            return text;
+        }
+        return text.substring(0, matcher.start()) + text.substring(matcher.start()).replace("*", "\\*");
     }
 
     public static void getTextFromLineForMarkdown(TextLine line, StringBuilder stringBuilder) {
