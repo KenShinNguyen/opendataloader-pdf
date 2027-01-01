@@ -17,6 +17,7 @@ import uuid
 import time
 
 import emphasis
+import inline
 from layout import clipped_header
 from fidelity import consolidate_notices, drop_running_head, repair, repeated_notices, running_heads
 from reading import write_reading_files, write_report
@@ -33,7 +34,7 @@ from quality import (IMAGE, MARKER, assess, check_document, inspect_page, plain,
 REPORT = "quality-report.json"
 RETRY = {"missing-text", "low-coverage", "lost-glyph", "check-numbers", "check-currency"}
 RETRY.update({"check-negation", "check-passage", "check-table-order"})
-VERSION = 14
+VERSION = 15
 NATIVE = "OPENDATALOADER_PDF_NATIVE"
 
 
@@ -79,7 +80,7 @@ def extract(source, target, mode, tagged, pages, retry=False):
             if images:
                 (out / "media").mkdir()
             convert(input_path=source, output_dir=out, quiet=True,
-                    format="markdown,json" if mode == "full" else "markdown",
+                    format="markdown,json" if images else "markdown",
                     use_struct_tree=tagged and not retry,
                     image_output="external" if images else "off",
                     image_dir=out / "media" if images else None,
@@ -89,8 +90,8 @@ def extract(source, target, mode, tagged, pages, retry=False):
                     pages=",".join(map(str, pages)) if retry else None)
             md = out / (source.stem + ".md")
             split_pages(md.read_text(encoding="utf-8"), pages)
-            if mode == "full":
-                structure = out / (source.stem + ".json")
+            structure = out / (source.stem + ".json")
+            if mode == "full" or structure.exists():
                 read_json(structure)
                 structure.rename(out / "structure.json")
             md.rename(out / "pages.txt")
@@ -108,6 +109,25 @@ def restore_emphasis(cache, pages, reports):
         n = item["page"]
         text = split_annotations({n: styled[item["pass"]][n]})[0][n]
         pages[n] = emphasis.restore(pages[n], emphasis.split(text)[1], item["issues"])
+
+
+def place_inline_images(document, cache, pages, reports):
+    """Move formulas printed as pictures into their sentence. Return the names moved on each page."""
+    structures = {name: inline.read_pictures(read_json(cache / name / "structure.json"))
+                  for name in {item["pass"] for item in reports} if (cache / name / "structure.json").is_file()}
+    moved = {}
+    for item in reports:
+        n = item["page"]
+        pictures = structures.get(item["pass"], {}).get(n)
+        if not pictures or "<!-- OCR -->" in pages[n] or not IMAGE.search(pages[n]):
+            continue
+        with closing(document[n - 1]) as page:
+            if page.get_rotation():
+                continue
+            pages[n], moved[n] = inline.place(inline.read_chars(page), pictures, pages[n])
+        if moved[n]:
+            item["inline_images"] = len(moved[n])
+    return moved
 
 
 def read_pages(target, pages):
@@ -249,8 +269,9 @@ def quote_image_text(lines):
     return "\n".join(["<!-- OCR image -->", "", *quoted])
 
 
-def add_image_text(engine, cache, pages, reports):
+def add_image_text(engine, cache, pages, reports, inline_images=None):
     """Quote the text that exercises, forms and diagrams keep inside a picture, below it."""
+    inline_images = inline_images or {}
     media = (cache / "fast" / "media").resolve(), (cache / "retry" / "media").resolve()
     found = {}
     for item in reports:
@@ -260,7 +281,8 @@ def add_image_text(engine, cache, pages, reports):
             continue
         for match in IMAGE.finditer(pages[n]):
             path = media[item["pass"] == "retry"] / match[2]
-            if path.is_file():
+            # A quote below a formula would cut the sentence the formula stands in.
+            if path.is_file() and match[2] not in inline_images.get(n, ()):
                 found[n, match[2]] = path, digest(path)
     counts = Counter(key for _, key in found.values())
     # A picture repeated through the book is a logo or an icon.
@@ -389,9 +411,10 @@ def book(source, output, logs, mode, engine, force=False, *,
         tagged = bool(pdfium.raw.FPDFCatalog_IsTagged(doc))
         pages = extract(source, cache / "fast", mode, tagged, range(1, len(doc) + 1))
         reports = choose_pages(source, doc, pages, cache, mode, engine)
-    restore_emphasis(cache, pages, reports)
+        restore_emphasis(cache, pages, reports)
+        moved = place_inline_images(doc, cache, pages, reports) if mode != "text" else {}
     if engine and mode != "text":
-        add_image_text(engine, cache, pages, reports)
+        add_image_text(engine, cache, pages, reports, moved)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         staged = Path(temp) / "ready"
         staged.mkdir()

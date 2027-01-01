@@ -179,3 +179,9 @@ Chạy lại ở chế độ FULL để có ảnh đối chiếu tại các tran
 - SMART mặc định giữ mọi vị trí hình xuất hiện, kể cả ký hiệu nhỏ. Chỉ khi thêm `--drop-small-icons` vào lệnh SMART, công cụ mới bỏ ảnh không có mô tả, tối đa 64 × 64 pixel, lặp từ ba tệp giống nhau. Đây không phải nhận dạng ký hiệu: có thể bỏ công thức hoặc ô đánh dấu. Báo cáo trang ghi `icons-removed`, số lượng và tên/mã băm các ảnh bị bỏ; chạy lại không có cờ để khôi phục.
 - Cùng PDF nhưng khác phiên bản bộ chuyển đổi, mã hậu xử lý hoặc Tesseract/dữ liệu OCR sẽ không dùng kết quả hay checkpoint cũ. Chưa xác định được phiên bản thì không tự bỏ qua sách.
 - Kiểu chữ trong bảng HTML chỉ được khôi phục khi xác định đúng bảng không đổi nội dung/cấu trúc; bảng sửa đổi hoặc trùng nhau nhưng khác kiểu chữ được gắn cảnh báo để kiểm tra nguồn.
+
+### Công thức in bằng ảnh trong phiên bản 15
+
+- Nhiều sách in công thức và ký hiệu bằng ảnh nhỏ nằm giữa dòng chữ. SMART và FULL đặt các ảnh này về đúng chỗ trong câu, ví dụ `the sub-statements ![](…) and ![](…).`, thay vì để thành khối riêng dưới đoạn văn. Câu bị ngắt ở chỗ có ảnh được nối lại.
+- Ảnh chỉ được chuyển khi chữ in hai bên (hoặc ở cạnh sát ảnh, nếu ảnh mở đầu hay kết thúc đoạn) khớp đúng một chỗ trên trang. Công thức đứng riêng dòng, hình lớn, đường kẻ, ảnh trong bảng và chỗ chưa chắc chắn giữ nguyên vị trí cũ. Trường `inline_images` của từng trang ghi số ảnh đã đặt vào câu.
+- OCR không chép chữ của các ảnh đã nằm trong câu. Ảnh không được đổi thành chữ hay LaTeX.
