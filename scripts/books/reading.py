@@ -4,6 +4,7 @@ import re
 
 from quality import checker
 
+PICTURE = re.compile(r" ?!\[(?:\\.|[^\]\\])*\]\([^)]*\)")
 PAGE = re.compile(r"<!-- PDF page (\d+) -->")
 ANNOTATIONS = re.compile(r"\n*<!-- PDF annotations: page \d+ -->\n.*?(?=\n\n<!-- PDF page \d+ -->|\Z)", re.S)
 NOTE = re.compile(r"^\[\^([^\]]+)\]:.*(?:\n(?:    |\t).*)*", re.M)
@@ -80,7 +81,7 @@ def write_reading_files(folder, md, stem, reports=()):
         pages[i] = page
         match = checker["HEADING"].match(line)
         if match:
-            headings.append((i, len(match[1]), match[2]))
+            headings.append((i, len(match[1]), PICTURE.sub("", match[2]).strip()))
     depth = min((level for _, level, _ in headings), default=1)
     if sum(level == depth for _, level, _ in headings) == 1 and len(headings) > 2:
         depth += 1
